@@ -148,7 +148,7 @@ func TestDeployJobPairsWithTheKeyReadOverSSH(t *testing.T) {
 			return "hostname " + endpoint.Host + "\n", nil
 		}
 		<-release
-		if !strings.Contains(stdin, "port="+strconv.Itoa(endpoint.Port)) {
+		if !strings.Contains(stdin, "publish='"+strconv.Itoa(endpoint.Port)+":22'") {
 			t.Error("deployment script lacks the port")
 		}
 		return "FENNEC_HOST_KEY=" + byoc.AuthorizedKey(computer.HostSigner) + "\n", nil
