@@ -66,17 +66,16 @@ func TestPropertyPreparationRetryCapCountsOnlyRepeatedDeterministicFailures(t *t
 				}
 				time.Sleep(time.Millisecond)
 			}
-			want := true
-			if outcome == "eof" {
-				lastKey, count = "", 0
+			if outcome == lastKey {
+				count++
 			} else {
-				if outcome == lastKey {
-					count++
-				} else {
-					lastKey, count = outcome, 1
-				}
-				want = count < maxDeterministicFailureRetries
+				lastKey, count = outcome, 1
 			}
+			limit := maxDeterministicFailureRetries
+			if outcome == "eof" {
+				limit = maxRepeatedStepFailureRetries
+			}
+			want := count < limit
 			if st.Retrying != want {
 				t.Fatalf("step %d (%s, %d in a row): Retrying=%v, want %v", step, outcome, count, st.Retrying, want)
 			}

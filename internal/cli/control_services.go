@@ -253,11 +253,11 @@ func (s *daemonServices) initialize(lifecycle context.Context, computer cloudCom
 func (s *daemonServices) prepare(ctx context.Context, principal account.Principal, output io.Writer) error {
 	lifecycle, _, epoch, ok := s.account.Session()
 	if !ok {
-		return fmt.Errorf("login required")
+		return wrapPreparationStep("prepare_precheck", "login_required", "auth", fmt.Errorf("login required"))
 	}
 	computer, err := newCloudComputer(s.home, principal, true)
 	if err != nil {
-		return err
+		return wrapPreparationStep("prepare_precheck", "not_signed_in", "auth", err)
 	}
 	s.mu.Lock()
 	s.preparationUsableStarted, s.preparationUsableEpoch = time.Now(), epoch
@@ -273,7 +273,10 @@ func (s *daemonServices) prepare(ctx context.Context, principal account.Principa
 	s.mu.Unlock()
 	if deadChannel && owner != "" && runtimeID != "" {
 		if err := s.quiesceCloud(ctx, owner, runtimeID, epoch); err != nil {
-			return err
+			if strings.Contains(err.Error(), "identity changed") {
+				return wrapPreparationStep("prepare_precheck", "account_changed", "conflict", err)
+			}
+			return wrapPreparationStep("prepare_precheck", "cloud_quiesce_failed", "unavailable", err)
 		}
 	}
 	if handled, err := s.reconfigureExisting(ctx, epoch, output); handled {

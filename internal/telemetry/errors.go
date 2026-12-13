@@ -128,6 +128,7 @@ var rpcCodes = map[string]bool{
 	"unavailable": true, "billing_restricted": true, "cloud_disabled": true, "busy": true, "internal": true,
 	"not_found": true, "conflict": true,
 	"operation_outcome_unknown": true, "operation_failed": true, "operation_not_confirmed": true,
+	"channel_unavailable": true, "channel_not_ready": true, "credential_gather_failed": true, "cloud_quiesce_failed": true,
 }
 
 // RPCCode is the schema's rpc_code for err (FEN-1319): the code of the

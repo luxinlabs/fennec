@@ -314,3 +314,47 @@ func (codedPreparationFailure) Error() string {
 	return "operation not confirmed; inspect before retrying: /Users/alice/.codex/auth.json"
 }
 func (codedPreparationFailure) TelemetryCode() string { return "operation_failed" }
+
+// FEN-1374: reconfigure and local pre-check steps are known stages and report
+// whitelisted codes without leaking free text, paths, or credentials.
+func TestReconfigureAndPrecheckStepsAreKnown(t *testing.T) {
+	newSteps := []string{
+		"prepare_precheck",
+		"prepare_credentials",
+		"reconfigure_channel",
+		"reconfigure_credentials",
+		"reconfigure_config",
+		"reconfigure_remote",
+		"reconfigure_publish",
+	}
+	for _, step := range newSteps {
+		if stageName(step) != step {
+			t.Errorf("step %q is not in knownStages", step)
+		}
+	}
+
+	r := telemetrytest.Start(t)
+	c := &Controller{}
+	c.beginPreparationLocked(1)
+	c.preparation.failed(&setup.StepError{
+		Step: "reconfigure_channel",
+		Err: &setup.CodedError{
+			Code: "channel_not_ready",
+			Kind: "unavailable",
+			Err:  errors.New("remote terminal channel failed at /Users/alice/.config/fennec"),
+		},
+	}, nil, false)
+	events := r.Take()
+	if len(events) != 2 {
+		t.Fatalf("expected preparation_failed + operation_finished, got %d: %v", len(events), events)
+	}
+	if e := events[0]; e["event"] != "preparation_failed" || e["step"] != "reconfigure_channel" || e["error"] != "unavailable" || e["rpc_code"] != "channel_not_ready" || e["retrying"] != false {
+		t.Fatalf("unexpected preparation_failed: %v", e)
+	}
+	if e := events[1]; e["event"] != "operation_finished" || e["op"] != "preparation" || e["outcome"] != "failed" || e["error"] != "unavailable" {
+		t.Fatalf("unexpected operation_finished: %v", e)
+	}
+	if raw, _ := json.Marshal(events); strings.Contains(string(raw), "alice") || strings.Contains(string(raw), ".config") {
+		t.Fatalf("free text or path leaked: %s", raw)
+	}
+}

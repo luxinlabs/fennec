@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fennec/internal/agent"
 	"fennec/internal/cloudops"
 	"fennec/internal/cloudstate"
@@ -29,15 +30,38 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 	if channel == nil || user == "" || runtimeID == "" || current != epoch {
 		return false, nil
 	}
+	fail := func(step, code, fallbackKind string, err error) (bool, error) {
+		if err == nil {
+			return true, nil
+		}
+		wrapped := wrapPreparationStep(step, code, fallbackKind, err)
+		if errors.Is(err, cloudstate.ErrDisabled) || errors.Is(err, context.Canceled) {
+			return true, wrapped
+		}
+		actualStep := step
+		var se *setup.StepError
+		if errors.As(wrapped, &se) && se.Step != "" {
+			actualStep = se.Step
+		}
+		reportPreparationFailure(ctx, s.home, nil, buildPreparationFailure(s.home, actualStep, runtimeID, wrapped))
+		_ = json.NewEncoder(output).Encode(map[string]string{
+			"type":         "runtime_progress",
+			"stage":        "failed",
+			"runtime_id":   runtimeID,
+			"status":       "runtime_preparation_failed",
+			"failure_step": actualStep,
+		})
+		return true, wrapped
+	}
 	if err := cloudstate.New(s.home).Check(user); err != nil {
-		return true, err
+		return fail("prepare_precheck", "cloud_disabled", "unavailable", err)
 	}
 	transport, err := channel.get(ctx)
 	if err != nil {
-		return true, err
+		return fail("reconfigure_channel", "channel_unavailable", "unavailable", err)
 	}
 	if err = transport.Ready(ctx); err != nil {
-		return true, err
+		return fail("reconfigure_channel", "channel_not_ready", "unavailable", err)
 	}
 	if !transport.Supports("reconfigure_runtime") {
 		return false, nil
@@ -76,7 +100,7 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 		var err error
 		native, err = setup.GatherAgentAccounts(ctx, s.home, sourceIDs, magpie, nativeAgents)
 		nativeElapsed = float64(time.Since(started).Microseconds()) / 1000
-		return err
+		return wrapPreparationStep("reconfigure_credentials", "credential_gather_failed", "", err)
 	}}
 	if magpie {
 		jobs = append(jobs, func(ctx context.Context) error {
@@ -89,7 +113,7 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 			routes, err := setup.ApplyModelPreferences(filepath.Join(s.home, ".config/fennec"), user, routes)
 			if err != nil {
 				mark("local_routes")
-				return err
+				return wrapPreparationStep("reconfigure_config", "configuration_failed", "", err)
 			}
 			var workers sync.WaitGroup
 			for i, route := range routes {
@@ -104,25 +128,25 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 			}
 			workers.Wait()
 			if err := setup.PrepareZCodeRoutes(ctx, s.home, routes); err != nil {
-				return err
+				return wrapPreparationStep("reconfigure_config", "configuration_failed", "", err)
 			}
 			mark("local_routes")
 			plugins, err := setup.DesiredModelPlugins(s.home)
 			mark("plugins")
 			if err != nil {
-				return err
+				return wrapPreparationStep("reconfigure_config", "configuration_failed", "", err)
 			}
 			request.Accounts, err = setup.GatherModelAccountsRequest(s.home, plugins, ids)
 			mark("gateway_accounts")
 			if err != nil {
-				return err
+				return wrapPreparationStep("reconfigure_credentials", "credential_gather_failed", "", err)
 			}
 			request.Routes = routes
 			return nil
 		})
 	}
 	if err := gatherConfigurationInputs(ctx, jobs...); err != nil {
-		return true, err
+		return fail("reconfigure_config", "configuration_failed", "", err)
 	}
 	timings["native_accounts"] = nativeElapsed
 	timings["local_prepare_wall"] = float64(time.Since(prepareStarted).Microseconds()) / 1000
@@ -145,7 +169,7 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 	}
 	if err := request.Validate(); err != nil {
 		log.Printf("cloud configuration: request rejected before send: %v", err)
-		return true, err
+		return fail("reconfigure_config", "invalid_params", "invalid", err)
 	}
 	data, wireTimings, err := transport.OperateMeasured(ctx, cloudops.Operation{Kind: "reconfigure_runtime", Configuration: &request})
 	mark("remote_round_trip")
@@ -153,14 +177,14 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 		timings["transport_"+name] = value
 	}
 	if err != nil {
-		return true, err
+		return fail("reconfigure_remote", "configuration_failed", "", err)
 	}
 	result, err := setup.DecodeRuntimeConfigurationResult(data, request)
 	if err != nil {
-		return true, err
+		return fail("reconfigure_remote", "configuration_failed", "invalid", err)
 	}
 	if err = ctx.Err(); err != nil {
-		return true, err
+		return fail("reconfigure_remote", "", "", err)
 	}
 	if result.NeedsSetup {
 		// The full preparation that follows takes its own inventory.
@@ -212,19 +236,22 @@ func (s *daemonServices) reconfigureExisting(ctx context.Context, epoch uint64, 
 		catCancel()
 		catJSON, _ := json.Marshal(catalog)
 		if err = emit(map[string]string{"type": "model_catalog", "models": string(models), "catalog": string(catJSON), "runtime_id": runtimeID}); err != nil {
-			return true, err
+			return fail("reconfigure_publish", "internal", "", err)
 		}
 	}
 	routes, _ := json.Marshal(result.Routes)
 	if err = emit(map[string]string{"type": "route_results", "results": string(routes), "runtime_id": runtimeID}); err != nil {
-		return true, err
+		return fail("reconfigure_publish", "internal", "", err)
 	}
 	mark("publish")
 	profile, _ := json.Marshal(map[string]any{"local_ms": timings, "remote_ms": result.Timings})
 	if err = emit(map[string]string{"type": "configuration_profile", "timings": string(profile), "runtime_id": runtimeID}); err != nil {
-		return true, err
+		return fail("reconfigure_publish", "internal", "", err)
 	}
-	return true, emit(map[string]string{"type": "runtime_progress", "stage": "agents_installed", "status": "ready", "runtime_id": runtimeID})
+	if err = emit(map[string]string{"type": "runtime_progress", "stage": "agents_installed", "status": "ready", "runtime_id": runtimeID}); err != nil {
+		return fail("reconfigure_publish", "internal", "", err)
+	}
+	return true, nil
 }
 
 func routesWithConsent(routes []setup.AgentRoute, scope credentialScope) []setup.AgentRoute {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fennec/internal/agent"
 	"fennec/internal/cloudops"
 	"fennec/internal/cloudtarget"
@@ -72,11 +73,11 @@ func prepareRuntime(ctx context.Context, computer cloudComputer, output io.Write
 	defer cancelPreparation()
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return wrapPreparationStep("prepare_precheck", "internal", "", err)
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return err
+		return wrapPreparationStep("prepare_precheck", "internal", "", err)
 	}
 	artifacts := artifactsDir(executable)
 	// The signed-in person's own git identity, for commits on the runtime.
@@ -287,7 +288,12 @@ func prepareRuntime(ctx context.Context, computer cloudComputer, output io.Write
 		return ctx.Err()
 	}
 	if inputs.err != nil {
-		return inputs.err
+		step := "prepare_precheck"
+		var se *setup.StepError
+		if errors.As(inputs.err, &se) && se.Step != "" {
+			step = se.Step
+		}
+		return failStep(step, runtime.ID, "runtime_preparation_failed", nil, inputs.err)
 	}
 	nativeRequest, routes, plugins := inputs.native, inputs.routes, inputs.plugins
 	gatewayFingerprint := gatewayPreparationFingerprint(scope, runtime.ID)

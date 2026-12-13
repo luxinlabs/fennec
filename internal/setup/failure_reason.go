@@ -28,6 +28,42 @@ func (e *StepError) Unwrap() error {
 	return e.Err
 }
 
+// CodedError attaches a whitelisted telemetry code (and optional error kind)
+// to a preparation error without exposing free text, paths, or credentials.
+type CodedError struct {
+	Code string
+	Kind string
+	Err  error
+}
+
+func (e *CodedError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *CodedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (e *CodedError) TelemetryCode() string {
+	if e == nil {
+		return ""
+	}
+	return e.Code
+}
+
+func (e *CodedError) TelemetryKind() string {
+	if e == nil {
+		return ""
+	}
+	return e.Kind
+}
+
 // SanitizeFailureText redacts credentials, emails, local home paths, and
 // control characters from diagnostic output, keeping at most maxRunes runes
 // from the tail when maxRunes > 0.

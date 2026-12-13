@@ -342,7 +342,7 @@ computer; only these fields are sent:
 
 | Field | Meaning | Values |
 | --- | --- | --- |
-| `step` | The step that failed | `resolve_discover`, `resolve_start`, `resolve_wait_ready`, `resolve_ssh`, `resolve`, `shell_check`, `start_resident`, `install_magpie`, `start_magpie`, `sync_accounts`, `install_node`, `install_agents`, `route_prerequisites` (reading model preferences before agent downloads), `recover_routes`, `capacity` (checking the cloud computer's CPU and memory), `herdr` (installing or starting the session service, Herdr Core), `terminal_binary` (installing Fennec's terminal service), `unknown` |
+| `step` | The step that failed | `prepare_precheck` (local session/computer/quiesce/environment pre-check), `prepare_credentials` (gathering local agent sign-ins for full preparation), `reconfigure_channel` (acquiring or waiting for the existing resident channel), `reconfigure_credentials` (gathering local sign-ins during reconfigure), `reconfigure_config` (local model/route preferences or request validation during reconfigure), `reconfigure_remote` (reconfigure RPC or result decoding), `reconfigure_publish` (publishing reconfigure events), `resolve_discover`, `resolve_start`, `resolve_wait_ready`, `resolve_ssh`, `resolve`, `shell_check`, `start_resident`, `install_magpie`, `start_magpie`, `sync_accounts`, `install_node`, `install_agents`, `route_prerequisites` (reading model preferences before agent downloads), `recover_routes`, `capacity` (checking the cloud computer's CPU and memory), `herdr` (installing or starting the session service, Herdr Core), `terminal_binary` (installing Fennec's terminal service), `unknown` |
 | `error` | Kind of error | as above |
 | `exit_code` | Exit code of the command that failed on the cloud computer; absent when the connection ended before the command reported one (`error` is then `network`) | number |
 | `retrying` | Whether Fennec will retry by itself | `true`, `false` |
@@ -671,6 +671,10 @@ the list is sent as `other`.
 | `operation_outcome_unknown` | A cloud operation (such as account synchronization) lost its connection before answering |
 | `operation_failed` | The cloud computer answered the operation with an error; `error` is then the kind the cloud computer gave its own failure, when it sent one |
 | `operation_not_confirmed` | The cloud computer's answer was not a result |
+| `channel_unavailable` | Reconfigure could not acquire a resident channel to the cloud computer (FEN-1374) |
+| `channel_not_ready` | The acquired resident channel was not ready during reconfigure (FEN-1374) |
+| `credential_gather_failed` | Gathering local agent or gateway credentials failed before upload (FEN-1374) |
+| `cloud_quiesce_failed` | Stopping stale resident services before preparation did not finish (FEN-1374) |
 | `other` | A code outside this list |
 
 `credential_state` is sent with a failed `credential_import` and says what this

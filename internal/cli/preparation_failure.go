@@ -8,6 +8,7 @@ import (
 	"fennec/internal/commandstream"
 	"fennec/internal/runta"
 	"fennec/internal/setup"
+	"fennec/internal/telemetry"
 	"fmt"
 	"log"
 	"runtime"
@@ -84,6 +85,29 @@ func buildPreparationFailure(home, step, runtimeID string, err error) Preparatio
 		failure.Stderr = setup.SanitizeFailureText(raw, 512)
 	}
 	return failure
+}
+
+// wrapPreparationStep wraps err in a StepError (preserving an existing
+// StepError if already set) and attaches a whitelisted telemetry code (and
+// optional fallback error kind when telemetry.ErrorKind(err) is "unknown")
+// when err does not already carry a control fault or telemetry code.
+func wrapPreparationStep(step, code, fallbackKind string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var existing *setup.StepError
+	if errors.As(err, &existing) && existing.Step != "" {
+		return err
+	}
+	wrapped := err
+	if (code != "" || fallbackKind != "") && telemetry.RPCCode(err) == "" {
+		kind := ""
+		if fallbackKind != "" && telemetry.ErrorKind(err) == "unknown" {
+			kind = fallbackKind
+		}
+		wrapped = &setup.CodedError{Code: code, Kind: kind, Err: err}
+	}
+	return &setup.StepError{Step: step, Err: wrapped}
 }
 
 func reportPreparationFailure(ctx context.Context, home string, conn *ssh.Client, failure PreparationFailure) {

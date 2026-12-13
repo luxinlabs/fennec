@@ -59,15 +59,18 @@ func gatherPreparationInputs(ctx context.Context, home, token, owner, runtimeID,
 	finish()
 	inputs.native.Agents = ids
 	if inputs.err != nil {
+		inputs.err = wrapPreparationStep("prepare_credentials", "credential_gather_failed", "", inputs.err)
 		return
 	}
 	if magpie {
 		inputs.routes, inputs.err = setup.ApplyModelPreferences(filepath.Join(home, ".config/fennec"), owner, localRoutes)
 		if inputs.err != nil {
+			inputs.err = wrapPreparationStep("route_prerequisites", "configuration_failed", "", inputs.err)
 			return
 		}
 		if prefs.magpieFor("zcode") {
 			if inputs.err = setup.PrepareZCodeRoutes(ctx, home, inputs.routes); inputs.err != nil {
+				inputs.err = wrapPreparationStep("route_prerequisites", "configuration_failed", "", inputs.err)
 				return
 			}
 		}
@@ -76,6 +79,7 @@ func gatherPreparationInputs(ctx context.Context, home, token, owner, runtimeID,
 			inputs.routes, inputs.err = setup.WithAgentReasoning(inputs.routes, inputs.native)
 		}
 		if inputs.err != nil {
+			inputs.err = wrapPreparationStep("route_prerequisites", "configuration_failed", "", inputs.err)
 			return
 		}
 		var served []setup.AgentRoute

@@ -620,10 +620,11 @@ const maxFailureRetryDelay = time.Minute
 const maxDeterministicFailureRetries = 3
 
 // maxRepeatedStepFailureRetries caps consecutive automatic retries when the
-// same preparation step keeps failing with the same error kind (including
-// network or timeout errors while online), so preparation surfaces an
-// actionable failure and Retry button instead of burning ~20 minutes
-// (FEN-1292).
+// same preparation step (or an unwrapped stepless failure while online) keeps
+// failing with the same error kind (including network or timeout errors while
+// online), so preparation emits a terminal operation_finished and surfaces an
+// actionable failure and Retry button instead of looping indefinitely
+// (FEN-1292, FEN-1374).
 const maxRepeatedStepFailureRetries = 3
 
 // maxRepeatedStepFailureDuration caps cumulative wall-clock time spent
@@ -634,11 +635,12 @@ func repeatedStepFailureKey(err error) string {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return ""
 	}
+	step := "unknown"
 	var stepErr *setup.StepError
-	if !errors.As(err, &stepErr) || stepErr.Step == "" {
-		return ""
+	if errors.As(err, &stepErr) && stepErr.Step != "" {
+		step = stepErr.Step
 	}
-	return fmt.Sprintf("%s:%s", stepErr.Step, telemetry.ErrorKind(err))
+	return fmt.Sprintf("%s:%s", step, telemetry.ErrorKind(err))
 }
 
 func deterministicFailureKey(err error) string {
