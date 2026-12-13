@@ -40,6 +40,9 @@ func Start(t *testing.T) *Receiver {
 	t.Cleanup(server.Close)
 	telemetry.Configure(telemetry.Options{Home: t.TempDir(), Client: "menubar", Version: "0.5.38", URL: server.URL})
 	t.Cleanup(func() { telemetry.Configure(telemetry.Options{}) })
+	// Events recorded after the last Take would stay queued and reach the
+	// next test's receiver, so send them here while this one still listens.
+	t.Cleanup(func() { telemetry.Flush(context.Background()) })
 	return r
 }
 
