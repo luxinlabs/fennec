@@ -141,7 +141,7 @@ func (c *Client) prepareSSH(ctx context.Context, id, directory string, owned boo
 			return nil, fmt.Errorf("cloud computer ownership mismatch")
 		}
 		if computer.Data.Status != "running" || computer.Data.Degraded {
-			return nil, fmt.Errorf("cloud computer is not ready")
+			return nil, &NotReadyError{Status: computer.Data.Status, Degraded: computer.Data.Degraded}
 		}
 	}
 	// Read-only key discovery may overlap runtime resolution. Never create or

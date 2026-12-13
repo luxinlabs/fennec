@@ -58,11 +58,14 @@ const (
 	RelayStepTunnel       = "relay_tunnel"
 	RelayStepProbe        = "relay_probe"
 	RelayStepProbeRebuild = "relay_probe_rebuild"
+	// RelayStepWaitingPaused is not a stage of a round: the outage stopped
+	// reconnecting because the runtime is paused or stopped (FEN-1367).
+	RelayStepWaitingPaused = "relay_waiting_paused"
 )
 
 // RelayReconnectSteps are every step value relay_reconnect_step can carry
 // (telemetry-schema.json enums.step must list them).
-var RelayReconnectSteps = []string{RelayStepSSH, RelayStepMaster, RelayStepTunnel, RelayStepProbe, RelayStepProbeRebuild}
+var RelayReconnectSteps = []string{RelayStepSSH, RelayStepMaster, RelayStepTunnel, RelayStepProbe, RelayStepProbeRebuild, RelayStepWaitingPaused}
 
 // relayLinkBudget events of each kind may be sent per relayLinkBudgetWindow.
 // A drop storm beyond it is folded into later events (their attempts) rather
@@ -121,6 +124,9 @@ type relayLinkState struct {
 	Runs      []relayRoundRun `json:"runs,omitempty"`
 	Throttled bool            `json:"throttled,omitempty"`
 	Unsent    []relayRoundRun `json:"unsent,omitempty"`
+	// WaitingPaused: this outage already reported that it waits for a paused
+	// or stopped runtime (FEN-1367).
+	WaitingPaused bool `json:"waiting_paused,omitempty"`
 }
 
 // relayRoundRun is consecutive reconnect rounds of one outage that ended at
@@ -475,6 +481,33 @@ func (m *RelayLinkMetrics) recordStep(outageID string, round int, step string, d
 		fields["error"] = kind
 	}
 	m.record(relayLinkEventReconnectStep, fields)
+}
+
+// WaitingPaused records that the current outage stopped reconnecting because
+// the runtime is paused or stopped (FEN-1367). It is sent once per outage, as
+// a relay_reconnect_step with step relay_waiting_paused and outcome ok, so
+// the wait reads as expected and not as failed rounds; attempts is how many
+// rounds the outage had run by then. Later waits of the same outage (after a
+// stale reading or a network change) send nothing.
+func (m *RelayLinkMetrics) WaitingPaused() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping || m.record == nil || m.state.State != "down" || m.state.WaitingPaused {
+		return
+	}
+	if !m.allowLocked(relayLinkEventReconnectStep, relayStepBudget, m.now()) {
+		return
+	}
+	m.state.WaitingPaused = true
+	fields := telemetry.Fields{"step": RelayStepWaitingPaused, "outcome": "ok", "attempts": m.state.Rounds}
+	if m.state.OutageID != "" {
+		fields["run_id"] = m.state.OutageID
+	}
+	m.record(relayLinkEventReconnectStep, fields)
+	m.saveLocked()
 }
 
 // roundEnded adds one finished round to the current outage's runs.

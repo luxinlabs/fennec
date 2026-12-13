@@ -471,7 +471,7 @@ when `attempts` = 1.
 
 | Field | Meaning |
 | --- | --- |
-| `step` | `relay_disconnected` / `relay_reconnected`: why it dropped (see below). `relay_reconnect_step`: setup stage (`relay_ssh`, `relay_master`, `relay_tunnel`, `relay_probe`, `relay_probe_rebuild`) |
+| `step` | `relay_disconnected` / `relay_reconnected`: why it dropped (see below). `relay_reconnect_step`: setup stage (`relay_ssh`, `relay_master`, `relay_tunnel`, `relay_probe`, `relay_probe_rebuild`), or `relay_waiting_paused` |
 | `attempts` | `relay_disconnected` / `relay_reconnected`: how many drops (or recoveries) the event stands for, normally 1. `relay_reconnect_step`: 1-based round number in this outage (for a round run, the last round of the run) |
 | `duration_ms` | `relay_disconnected`: total time connected before dropping. `relay_reconnect_step`: stage duration (for a round run, the total time of its rounds, each from its start to its end). `relay_reconnected`: total time offline |
 | `calls_started` | `relay_reconnected` (when `attempts` = 1): cumulative reconnect rounds attempted during this outage. `relay_reconnect_step`: present only on a round run, the number of consecutive rounds it stands for |
@@ -487,6 +487,7 @@ Reconnect round stages (`relay_reconnect_step.step`):
 | `relay_tunnel` | Cold pairing/relay/alias setup (when needed) and opening the first reverse bridge |
 | `relay_probe` | First end-to-end health probe (`connector_health` -> cloud resident `ProbeMac`). A first probe that ran out of time is tried once more on the same link, so one round can carry two `relay_probe` events (FEN-1291) |
 | `relay_probe_rebuild` | First health probe failed specifically while rebuilding the replacement SSH ControlMaster (`ProbeMac` `rebuilding=true`) |
+| `relay_waiting_paused` | Not a stage. The cloud computer is paused or stopped, so the Mac stopped reconnecting until it resumes (FEN-1367). Sent once per outage with `outcome` = `ok` and no `duration_ms`; `attempts` is how many rounds the outage had run by then. While it waits, no rounds are run and none are reported |
 
 Note that `ProbeMac` runs inside the cloud computer's resident (`fennec-terminal`):
 the cloud resident does not emit separate relay telemetry events, but once it

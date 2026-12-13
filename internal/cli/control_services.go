@@ -106,8 +106,11 @@ type daemonServices struct {
 	permissions           *localssh.Broker
 	relayDrain            *localssh.RelayDrain
 	relayMetrics          *localssh.RelayLinkMetrics
-	hookLeases            map[string]hookLease
-	chatgpt               *chatgptBridge
+	// relayPause carries the runtime's paused or stopped state from the shared
+	// cloud connection's reconnects to the Relay link (FEN-1367).
+	relayPause *localssh.RuntimePause
+	hookLeases map[string]hookLease
+	chatgpt    *chatgptBridge
 }
 
 func newDaemonServices(home string, account *account.Manager, monitors ...*connectivity.Monitor) *daemonServices {
@@ -223,6 +226,7 @@ func (s *daemonServices) initialize(lifecycle context.Context, computer cloudCom
 	s.entryPending = map[string]bool{}
 	s.brokerRunning = false
 	s.channel = nil
+	s.relayPause.Observe(false)
 	s.transferSlots = nil
 	s.syncMigrationRuntime = ""
 	s.syncMigrationCancel = nil
@@ -471,7 +475,11 @@ func (s *daemonServices) runtimeEvent(epoch uint64, event map[string]json.RawMes
 						s.channelSetLocked()
 						listingStarted := time.Now()
 						var firstListing sync.Once
+						// A new connection has read nothing yet: unknown.
+						pause := s.relayPauseLocked()
+						pause.Observe(false)
 						channel.mu.Lock()
+						channel.pause = pause
 						channel.checkStatus = func(checkCtx context.Context) string {
 							return s.diagnoseUnreachableRuntime(checkCtx, epoch, channel.runtimeID)
 						}
@@ -494,6 +502,7 @@ func (s *daemonServices) runtimeEvent(epoch uint64, event map[string]json.RawMes
 				if s.epoch == epoch {
 					s.brokerReady = false
 					s.channel = nil
+					s.relayPause.Observe(false)
 				}
 				s.mu.Unlock()
 				timer := time.NewTimer(delay)
@@ -624,6 +633,15 @@ func (s *daemonServices) runConnector(ctx context.Context, epoch uint64) {
 		delay = min(delay*2, 30*time.Second)
 	}
 }
+
+// relayPauseLocked is the daemon's one RuntimePause, shared by the cloud
+// connection that writes it and every Relay link that waits on it.
+func (s *daemonServices) relayPauseLocked() *localssh.RuntimePause {
+	if s.relayPause == nil {
+		s.relayPause = localssh.NewRuntimePause()
+	}
+	return s.relayPause
+}
 func (s *daemonServices) startLinkLocked() {
 	if !s.connectorReady || s.connectorAddress == "" || s.config.RuntimeID == "" || s.linkAddress == s.connectorAddress {
 		return
@@ -642,7 +660,7 @@ func (s *daemonServices) startLinkLocked() {
 		s.relayMetrics = localssh.NewRelayLinkMetrics(filepath.Join(s.home, ".config/fennec/ssh"), s.network)
 	}
 	metrics := s.relayMetrics
-	config := localssh.LinkConfig{RuntimeID: runtimeID, LocalAddress: s.connectorAddress, Name: name, Directory: filepath.Join(s.home, ".config/fennec/ssh"), Network: s.network, VerifiedOwner: s.user, Drain: s.relayDrain, Metrics: metrics}
+	config := localssh.LinkConfig{RuntimeID: runtimeID, LocalAddress: s.connectorAddress, Name: name, Directory: filepath.Join(s.home, ".config/fennec/ssh"), Network: s.network, VerifiedOwner: s.user, Drain: s.relayDrain, Metrics: metrics, Pause: s.relayPauseLocked()}
 	config.SharedSSH = func(ctx context.Context) (*ssh.Client, error) { return s.linkSSH(ctx, epoch, runtimeID) }
 	config.VerifyShared = func(ctx context.Context) error { return s.verifyLinkTransport(ctx, epoch, runtimeID) }
 	config.Bootstrap = func(ctx context.Context, request localssh.LinkBootstrap) (localssh.LinkBootstrapResult, error) {

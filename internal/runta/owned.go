@@ -44,7 +44,7 @@ func (client *Client) OwnedRunningRuntime(ctx context.Context, id string) (Runti
 		return Runtime{}, fmt.Errorf("cloud computer ownership mismatch")
 	}
 	if computer.Status != "running" || computer.Degraded {
-		return Runtime{}, fmt.Errorf("cloud computer is not ready")
+		return Runtime{}, &NotReadyError{Status: computer.Status, Degraded: computer.Degraded}
 	}
 	return computer, nil
 }

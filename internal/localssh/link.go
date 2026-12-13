@@ -51,6 +51,10 @@ type LinkConfig struct {
 	Drain        *RelayDrain                                                       `json:"-"`
 	// Metrics counts verified links and their drops for telemetry (FEN-1111).
 	Metrics *RelayLinkMetrics `json:"-"`
+	// Pause, when set, holds reconnects while the runtime is known to be
+	// paused or stopped and releases them the moment it resumes (FEN-1367).
+	// Nil, or a state nobody has read lately, keeps the ordinary backoff.
+	Pause *RuntimePause `json:"-"`
 }
 
 // Link maintains one reverse connector. Runtime ID must already be provisioned;
@@ -169,6 +173,17 @@ func Link(ctx context.Context, api *runta.Client, config LinkConfig, emit func(s
 			netChanged = config.Network.Changes()
 		}
 		emit("reconnecting", err.Error())
+		if paused, _ := config.Pause.State(); paused {
+			// Nothing can connect until the runtime resumes: wait for that
+			// instead of failing a round every few seconds, then reconnect
+			// at once with the backoff back at its start.
+			config.Metrics.WaitingPaused()
+			if !waitRuntimeResumed(ctx, config.Pause, config.Network) {
+				return nil
+			}
+			delay = time.Second
+			continue
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

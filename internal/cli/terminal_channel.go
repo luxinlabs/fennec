@@ -7,6 +7,7 @@ import (
 	"fennec/internal/controlplane"
 	"fennec/internal/launcher"
 	"fennec/internal/launchprofile"
+	"fennec/internal/localssh"
 	"fennec/internal/runta"
 	"fennec/internal/terminalstream"
 	"golang.org/x/crypto/ssh"
@@ -53,6 +54,9 @@ type terminalChannel struct {
 	statusCheckedAt  time.Time
 	statusChecking   chan struct{}
 	unreachableCause string
+	// pause receives what each reconnect learned about the runtime's state,
+	// so the Relay link waits while it is paused or stopped (FEN-1367).
+	pause *localssh.RuntimePause
 }
 
 func (channel *terminalChannel) start() <-chan struct{} {
@@ -314,6 +318,13 @@ func (channel *terminalChannel) get(ctx context.Context) (*terminalstream.Transp
 				}
 			}
 			channel.err = err
+			// A reconnect that reached Runta read the runtime's status: paused
+			// or stopped holds the Relay link, anything else (connected,
+			// starting, a failed read) releases it. A canceled attempt read
+			// nothing and leaves the last reading to age out.
+			if !errors.Is(operation.Err(), context.Canceled) || (err == nil && transport != nil) {
+				channel.pause.Observe(runta.RuntimePaused(err))
+			}
 			channel.pending = nil
 			close(pending)
 			channel.mu.Unlock()
