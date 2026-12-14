@@ -88,6 +88,8 @@ func TestCodexSessionNeverPromptedRecoversAfterRestart(t *testing.T) {
 		t.Fatalf("new session request = %v", request)
 	}
 	replayNative(host, `{"id":"new","result":{"thread":{"id":"thread-unprompted"}}}`)
+	// The empty thread is checkpointed by naming it before the session is ready (FEN-1384).
+	replayNative(host, `{"id":"native-ready","result":{}}`)
 	if got := storedSession(t, store, session.ID).NativeID; got != "thread-unprompted" {
 		t.Fatalf("native id = %q", got)
 	}
@@ -113,6 +115,8 @@ func TestCodexSessionNeverPromptedRecoversAfterRestart(t *testing.T) {
 		t.Fatalf("fresh thread request carries the old thread: %v", request)
 	}
 	replayNative(host, `{"id":"new","result":{"thread":{"id":"thread-fresh"}}}`)
+	// The empty thread is checkpointed by naming it before the session is ready (FEN-1384).
+	replayNative(host, `{"id":"native-ready","result":{}}`)
 	recovered := storedSession(t, store, session.ID)
 	if recovered.State != "running" || recovered.NativeID != "thread-fresh" || recovered.Error != "" {
 		t.Fatalf("recovered session = %+v", recovered)
@@ -163,6 +167,8 @@ func TestCodexResumeWithoutRolloutStartsFreshThread(t *testing.T) {
 		t.Fatalf("session failed: %+v", got)
 	}
 	replayNative(host, `{"id":"new","result":{"thread":{"id":"thread-replacement"}}}`)
+	// The empty thread is checkpointed by naming it before the session is ready (FEN-1384).
+	replayNative(host, `{"id":"native-ready","result":{}}`)
 	if got := storedSession(t, store, session.ID); got.State != "running" || got.NativeID != "thread-replacement" {
 		t.Fatalf("session = %+v", got)
 	}
