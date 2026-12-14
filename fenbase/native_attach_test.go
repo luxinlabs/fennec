@@ -34,6 +34,27 @@ func TestNativeAttachmentConfinesRequestsToThread(t *testing.T) {
 	}
 }
 
+func TestNativePermissionSelectionKeepsTenantWorkspace(t *testing.T) {
+	attachment := &nativeAttachment{host: &Host{remote: "thread-a"}}
+	result, err := attachment.validate(json.RawMessage(`{"id":1,"method":"thread/settings/update","params":{"threadId":"thread-a","approvalPolicy":"on-request","approvalsReviewer":"guardian_subagent","cwd":"/operator","environments":[{"cwd":"/other"}],"sandboxPolicy":{"type":"workspaceWrite","writableRoots":["/operator"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct{ Params map[string]json.RawMessage }
+	if err := json.Unmarshal(result, &response); err != nil {
+		t.Fatal(err)
+	}
+	if string(response.Params["approvalPolicy"]) != `"on-request"` || string(response.Params["approvalsReviewer"]) != `"user"` {
+		t.Fatalf("native approval selection was lost: %s", result)
+	}
+	if strings.Contains(string(result), "/operator") || response.Params["environments"] != nil {
+		t.Fatalf("local filesystem overrides escaped: %s", result)
+	}
+	if _, err := attachment.validate(json.RawMessage(`{"id":2,"method":"thread/settings/update","params":{"threadId":"thread-b","approvalPolicy":"never"}}`)); err == nil {
+		t.Fatal("changed another thread's permissions")
+	}
+}
+
 func TestNativeTurnIsRetainedWithoutFenbaseSend(t *testing.T) {
 	store, server, session, _ := recoveryFixture(t)
 	host := &Host{server: server, session: session, protocol: "codex", remote: "thread-a"}

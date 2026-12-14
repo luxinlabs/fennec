@@ -272,6 +272,29 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 	if params == nil {
 		params = map[string]json.RawMessage{}
 	}
+	// Explicit native permission changes affect only Codex's inner sandbox.
+	// Fenbase's outer tenant sandbox remains authoritative, even in full access.
+	// Resume must not import the local computer's policy or filesystem roots.
+	var approval, sandbox json.RawMessage
+	if method == "thread/settings/update" {
+		approval = params["approvalPolicy"]
+		if raw := params["sandboxPolicy"]; len(raw) > 0 && string(raw) != "null" {
+			var policy map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &policy); err != nil {
+				return nil, errors.New("invalid native sandbox policy")
+			}
+			var kind string
+			json.Unmarshal(policy["type"], &kind)
+			switch kind {
+			case "readOnly", "dangerFullAccess":
+			case "workspaceWrite":
+				policy["writableRoots"] = payload([]string{})
+			default:
+				return nil, errors.New("unsupported native sandbox policy")
+			}
+			sandbox = payload(policy)
+		}
+	}
 	attachment.host.mu.Lock()
 	thread := attachment.host.remote
 	attachment.host.mu.Unlock()
@@ -295,6 +318,15 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 		// Resume the server's effective model, not a local CLI default.
 		delete(params, "model")
 		delete(params, "modelProvider")
+	}
+	if method == "thread/settings/update" {
+		if len(approval) > 0 {
+			params["approvalPolicy"] = approval
+			params["approvalsReviewer"] = payload("user")
+		}
+		if len(sandbox) > 0 {
+			params["sandboxPolicy"] = sandbox
+		}
 	}
 	if method == "config/read" {
 		params["cwd"] = payload(attachment.host.server.Store.WorkPath(attachment.host.session.Workspace))
