@@ -484,4 +484,13 @@ final class FennecTests: XCTestCase {
         XCTAssertEqual(String(MarkdownBlock.parseInline("**现在怎么办：**追问").characters), "现在怎么办：追问")
         XCTAssertEqual(String(MarkdownBlock.parseInline("`a*：b` 和 2*3：4").characters), "a*：b 和 2*3：4")
     }
+
+    func testActivitySummaryDropsParenthesizedThreadsTheRowLeadsWith() {
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("已上线（FEN-1383）", refs: ["FEN-1383"]), "已上线")
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("Shipped (FEN-1383) today", refs: ["FEN-1383"]), "Shipped today")
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("Fixed (FEN-1, FEN-2)", refs: ["FEN-1", "FEN-2"]), "Fixed")
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("Follows up (FEN-9)", refs: ["FEN-1"]), "Follows up (FEN-9)")
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("Done (see FEN-1)", refs: ["FEN-1"]), "Done (see FEN-1)")
+        XCTAssertEqual(wakeSummaryWithoutLeadingRefs("(FEN-1)", refs: ["FEN-1"]), "(FEN-1)")
+    }
 }

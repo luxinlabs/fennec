@@ -63,9 +63,45 @@ private enum RoutineGroupKind {
     case accepted, filed, updated
 }
 
+/// FEN-1385: one entry of an aggregated group with the threads it still leads
+/// with after the day's de-duplication.
+private struct AggregateRow: Identifiable {
+    let ev: WakeRecord
+    let threads: [WakeThreadRef]
+
+    var id: String { ev.id }
+}
+
+/// Drops a parenthesized mention of threads the row already leads with, such
+/// as the tail of "Shipped the patrol change (FEN-1383)". Parentheses holding
+/// anything else stay.
+func wakeSummaryWithoutLeadingRefs(_ summary: String, refs: [String]) -> String {
+    guard !refs.isEmpty else { return summary }
+    let shown = Set(refs.map { $0.lowercased() })
+    let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",/\u{FF0C}\u{3001}"))
+    var out = ""
+    var rest = Substring(summary)
+    while let open = rest.firstIndex(where: { $0 == "(" || $0 == "\u{FF08}" }) {
+        let after = rest[rest.index(after: open)...]
+        guard let close = after.firstIndex(where: { $0 == ")" || $0 == "\u{FF09}" }) else { break }
+        let tokens = String(after[..<close]).components(separatedBy: separators).filter { !$0.isEmpty }
+        if !tokens.isEmpty && tokens.allSatisfy({ shown.contains($0.lowercased()) }) {
+            var head = String(rest[..<open])
+            while let last = head.last, last.isWhitespace { head.removeLast() }
+            out += head
+        } else {
+            out += rest[...close]
+        }
+        rest = after[after.index(after: close)...]
+    }
+    out += rest
+    let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? summary : trimmed
+}
+
 private enum TimelineNode: Identifiable {
     case highlight(WakeRecord)
-    case aggregate(key: String, kind: RoutineGroupKind, items: [WakeRecord])
+    case aggregate(key: String, kind: RoutineGroupKind, rows: [AggregateRow])
 
     var id: String {
         switch self {
@@ -88,7 +124,8 @@ struct WakeupsView: View {
     @State private var loadError: String?
     @State private var loadingMore = false
     @State private var selectedCell: SelectedWakeCell?
-    @State private var expandedGroups: Set<String> = []
+    /// FEN-1385: groups start expanded; this holds the ones the person collapsed.
+    @State private var collapsedGroups: Set<String> = []
 
     var body: some View {
         ScrollView {
@@ -442,7 +479,7 @@ struct WakeupsView: View {
             let months = groupByDay(events)
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(Array(months.enumerated()), id: \.offset) { monthIdx, month in
-                    let nodes = buildMonthNodes(monthIdx: monthIdx, events: month.events)
+                    let nodes = buildDayNodes(dayIdx: monthIdx, events: month.events)
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 8) {
                             Text(month.label)
@@ -499,8 +536,8 @@ struct WakeupsView: View {
                 switch node {
                 case .highlight(let ev):
                     highlightBody(ev)
-                case .aggregate(let key, let kind, let items):
-                    aggregateBody(key: key, kind: kind, items: items)
+                case .aggregate(let key, let kind, let rows):
+                    aggregateBody(key: key, kind: kind, rows: rows)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -555,81 +592,106 @@ struct WakeupsView: View {
         }
     }
 
+    /// FEN-1385: one aggregated group. Groups start expanded; each row leads
+    /// with its thread numbers, then the summary, with the time on the right.
     @ViewBuilder
-    private func aggregateBody(key: String, kind: RoutineGroupKind, items: [WakeRecord]) -> some View {
-        let count = items.count
-        let expanded = expandedGroups.contains(key)
-        let headline: String = {
-            if count == 1 { return items[0].summary }
-            switch kind {
-            case .accepted: return L10n.text("desktop.wakeups_agg_accepted", values: ["n": String(count)])
-            case .filed: return L10n.text("desktop.wakeups_agg_filed", values: ["n": String(count)])
-            case .updated: return L10n.text("desktop.wakeups_agg_updated", values: ["n": String(count)])
-            }
-        }()
-
-        Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                if expanded { expandedGroups.remove(key) } else { expandedGroups.insert(key) }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(headline)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(Theme.fg.opacity(0.8))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let first = items.first {
-                    Text(formatShortDate(first.at))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.fg3.opacity(0.75))
+    private func aggregateBody(key: String, kind: RoutineGroupKind, rows: [AggregateRow]) -> some View {
+        if rows.count == 1, let row = rows.first {
+            // A lone entry needs no group heading: it is the row itself.
+            aggregateRow(row, standalone: true)
+        } else {
+            // The heading counts threads, not entries; an entry that names no thread counts as one.
+            let count = rows.reduce(0) { $0 + max($1.threads.count, 1) }
+            let expanded = !collapsedGroups.contains(key)
+            let headline: String = {
+                switch kind {
+                case .accepted: return L10n.text("desktop.wakeups_agg_accepted", values: ["n": String(count)])
+                case .filed: return L10n.text("desktop.wakeups_agg_filed", values: ["n": String(count)])
+                case .updated: return L10n.text("desktop.wakeups_agg_updated", values: ["n": String(count)])
                 }
-                if count > 1 {
+            }()
+
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    if expanded { collapsedGroups.insert(key) } else { collapsedGroups.remove(key) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(headline)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(Theme.fg.opacity(0.8))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let first = rows.first {
+                        Text(formatShortDate(first.ev.at))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.fg3.opacity(0.75))
+                    }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .regular))
                         .foregroundStyle(Theme.fg3.opacity(0.75))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
+                .contentShape(Rectangle())
             }
-        }
-        .buttonStyle(.plain)
+            .buttonStyle(.plain)
 
-        if expanded && count > 1 {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(items) { ev in
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(ev.summary)
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.fg2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let tr = ev.threads?.first {
+            if expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(rows) { row in
+                        aggregateRow(row, standalone: false)
+                    }
+                }
+                .padding(.top, 2)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            } else {
+                // Collapsed: a compact line of the group's thread numbers (up to 5).
+                let refs = Array(rows.flatMap(\.threads).prefix(5))
+                if !refs.isEmpty {
+                    HStack(spacing: 10) {
+                        ForEach(refs, id: \.ref) { tr in
                             Button { openThread(tr.number) } label: {
                                 Text(tr.ref)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(Theme.fg2)
+                                    .font(.system(size: 11, weight: .regular))
+                                    .foregroundStyle(Theme.fg3)
                                     .underline()
                             }
                             .buttonStyle(.plain)
                         }
-                        Text(formatShortDate(ev.at))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.fg3)
                     }
                 }
             }
-            .padding(.top, 2)
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-        } else if count == 1, let threads = items[0].threads, !threads.isEmpty {
-            HStack(spacing: 10) {
-                ForEach(threads, id: \.ref) { tr in
-                    Button { openThread(tr.number) } label: {
-                        Text(tr.ref)
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(Theme.fg3)
-                            .underline()
+        }
+    }
+
+    /// One entry of a group. `standalone` is an entry shown without a group
+    /// heading, in the heading's text style.
+    @ViewBuilder
+    private func aggregateRow(_ row: AggregateRow, standalone: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if !row.threads.isEmpty {
+                // Several thread numbers stack so the summary keeps its width on a phone.
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(row.threads, id: \.ref) { tr in
+                        Button { openThread(tr.number) } label: {
+                            Text(tr.ref)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.fg2)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.top, standalone ? 1.5 : 0.5)
             }
+            Text(wakeSummaryWithoutLeadingRefs(row.ev.summary, refs: row.threads.map(\.ref)))
+                .font(.system(size: standalone ? 13 : 12))
+                .foregroundStyle(standalone ? Theme.fg.opacity(0.8) : Theme.fg2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(formatShortDate(row.ev.at))
+                .font(.system(size: 11))
+                .foregroundStyle(standalone ? Theme.fg3.opacity(0.75) : Theme.fg3)
+                .padding(.top, standalone ? 1 : 0)
         }
     }
 
@@ -643,24 +705,38 @@ struct WakeupsView: View {
         }
     }
 
-    private func buildMonthNodes(monthIdx: Int, events: [WakeRecord]) -> [TimelineNode] {
-        var accepted: [WakeRecord] = []
-        var filed: [WakeRecord] = []
-        var updated: [WakeRecord] = []
+    /// One local day's timeline nodes from its events, newest first.
+    ///
+    /// FEN-1385: within a day a thread appears once across the Filed, Accepted
+    /// and Updated groups. Its newest entry decides the group and the summary;
+    /// older entries lose that thread, and an entry left with no thread of its
+    /// own is dropped.
+    private func buildDayNodes(dayIdx: Int, events: [WakeRecord]) -> [TimelineNode] {
+        var accepted: [AggregateRow] = []
+        var filed: [AggregateRow] = []
+        var updated: [AggregateRow] = []
         var highlights: [WakeRecord] = []
+        var seen: Set<String> = []
         for ev in events {
-            switch classifyRecord(ev) {
-            case .accepted: accepted.append(ev)
-            case .filed: filed.append(ev)
-            case .updated: updated.append(ev)
-            case nil: highlights.append(ev)
+            guard let kind = classifyRecord(ev) else {
+                highlights.append(ev)
+                continue
+            }
+            let all = ev.threads ?? []
+            let threads = all.filter { seen.insert($0.ref).inserted }
+            if threads.isEmpty && !all.isEmpty { continue }
+            let row = AggregateRow(ev: ev, threads: threads)
+            switch kind {
+            case .accepted: accepted.append(row)
+            case .filed: filed.append(row)
+            case .updated: updated.append(row)
             }
         }
         var nodes: [TimelineNode] = []
-        if !filed.isEmpty { nodes.append(.aggregate(key: "m\(monthIdx)-filed", kind: .filed, items: filed)) }
+        if !filed.isEmpty { nodes.append(.aggregate(key: "m\(dayIdx)-filed", kind: .filed, rows: filed)) }
         for ev in highlights { nodes.append(.highlight(ev)) }
-        if !accepted.isEmpty { nodes.append(.aggregate(key: "m\(monthIdx)-accepted", kind: .accepted, items: accepted)) }
-        if !updated.isEmpty { nodes.append(.aggregate(key: "m\(monthIdx)-updated", kind: .updated, items: updated)) }
+        if !accepted.isEmpty { nodes.append(.aggregate(key: "m\(dayIdx)-accepted", kind: .accepted, rows: accepted)) }
+        if !updated.isEmpty { nodes.append(.aggregate(key: "m\(dayIdx)-updated", kind: .updated, rows: updated)) }
         return nodes
     }
 

@@ -5,7 +5,7 @@
 //!   rail, icons per event, expandable aggregated routine summaries, and
 //!   embedded cards for highlighted events.
 use super::*;
-use crate::board::{WakeHeatmapHour, WakeRecord, WakeupsFeed};
+use crate::board::{WakeHeatmapHour, WakeRecord, WakeThreadRef, WakeupsFeed};
 use crate::ui::c;
 use chrono::{Datelike as _, Local, NaiveDate};
 use gpui::{Animation, AnimationExt as _, Transformation, radians};
@@ -768,7 +768,7 @@ impl FennecWindow {
             .gap(px(14.0));
 
         for (month_idx, (month_label, events)) in months.into_iter().enumerate() {
-            let nodes = build_month_nodes(month_idx, &events);
+            let nodes = build_day_nodes(month_idx, &events);
             let node_count = nodes.len();
 
             let mut section = v_flex().w_full().child(
@@ -858,8 +858,8 @@ impl FennecWindow {
 
         let content: AnyElement = match node {
             TimelineNode::Highlight(ev) => self.highlight_node_body(project, ev, cx),
-            TimelineNode::Aggregate { key, kind, items } => {
-                self.aggregate_node_body(project, key, kind, items, cx)
+            TimelineNode::Aggregate { key, kind, rows } => {
+                self.aggregate_node_body(project, key, kind, rows, cx)
             }
         };
 
@@ -968,30 +968,58 @@ impl FennecWindow {
         body.into_any_element()
     }
 
+    /// FEN-1385: one aggregated group. Groups start expanded; each row leads
+    /// with its thread numbers, then the summary, with the time on the right.
     fn aggregate_node_body(
         &self,
         project: &str,
         key: String,
         kind: RoutineGroupKind,
-        items: Vec<&WakeRecord>,
+        rows: Vec<AggregateRow<'_>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = items.len();
-        let expanded = self.wakeups_expanded.contains(&key);
+        // A lone entry needs no group heading: it is the row itself.
+        if rows.len() == 1 {
+            return self.aggregate_row(project, &key, 0, &rows[0], true, cx);
+        }
+
+        let count = aggregate_thread_count(&rows);
+        let expanded = !self.wakeups_collapsed.contains(&key);
         let toggle_gen = self.wakeups_toggle_gen.get(&key).copied().unwrap_or(0);
-        let headline = if count == 1 {
-            items[0].summary.clone()
-        } else {
-            match kind {
-                RoutineGroupKind::Accepted => tf("wakeups_agg_accepted", &[("n", &count.to_string())]),
-                RoutineGroupKind::Filed => tf("wakeups_agg_filed", &[("n", &count.to_string())]),
-                RoutineGroupKind::Updated => tf("wakeups_agg_updated", &[("n", &count.to_string())]),
-            }
+        let headline = match kind {
+            RoutineGroupKind::Accepted => tf("wakeups_agg_accepted", &[("n", &count.to_string())]),
+            RoutineGroupKind::Filed => tf("wakeups_agg_filed", &[("n", &count.to_string())]),
+            RoutineGroupKind::Updated => tf("wakeups_agg_updated", &[("n", &count.to_string())]),
         };
-        let rel_time = items.first().map(|e| format_relative_time(&e.at)).unwrap_or_default();
-        let full_time = items.first().map(|e| format_full_local_time(&e.at)).unwrap_or_default();
+        let rel_time = rows.first().map(|r| format_relative_time(&r.ev.at)).unwrap_or_default();
+        let full_time = rows.first().map(|r| format_full_local_time(&r.ev.at)).unwrap_or_default();
         let toggle_key = key.clone();
         let chevron_key = key.clone();
+
+        let icon = ui::icon("chevron", 10.0, c("f_muted").opacity(0.6));
+        let collapsed_angle = -std::f32::consts::FRAC_PI_2;
+        let chevron: AnyElement = if toggle_gen == 0 || ui::reduce_motion() {
+            if expanded {
+                icon.into_any_element()
+            } else {
+                icon.with_transformation(Transformation::rotate(radians(collapsed_angle)))
+                    .into_any_element()
+            }
+        } else {
+            icon.with_animation(
+                SharedString::from(format!("wake-agg-chev-{chevron_key}-{toggle_gen}")),
+                Animation::new(Duration::from_millis(180)).with_easing(|t| motion::EASE_IN_OUT.at(t)),
+                move |el, t| {
+                    let angle = if expanded {
+                        collapsed_angle * (1.0 - t)
+                    } else {
+                        collapsed_angle * t
+                    };
+                    el.with_transformation(Transformation::rotate(radians(angle)))
+                },
+            )
+            .into_any_element()
+        };
 
         let header = h_flex()
             .id(SharedString::from(format!("wake-agg-{key}")))
@@ -1000,8 +1028,8 @@ impl FennecWindow {
             .gap(px(6.0))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.wakeups_expanded.remove(&toggle_key) {
-                    this.wakeups_expanded.insert(toggle_key.clone());
+                if !this.wakeups_collapsed.remove(&toggle_key) {
+                    this.wakeups_collapsed.insert(toggle_key.clone());
                 }
                 let entry = this.wakeups_toggle_gen.entry(toggle_key.clone()).or_insert(0);
                 *entry = entry.wrapping_add(1).max(1);
@@ -1029,98 +1057,122 @@ impl FennecWindow {
                     })
                     .child(rel_time),
             )
-            .when(count > 1, |row| {
-                let icon = ui::icon("chevron", 10.0, c("f_muted").opacity(0.6));
-                let collapsed_angle = -std::f32::consts::FRAC_PI_2;
-                let chevron: AnyElement = if toggle_gen == 0 || ui::reduce_motion() {
-                    if expanded {
-                        icon.into_any_element()
-                    } else {
-                        icon.with_transformation(Transformation::rotate(radians(collapsed_angle)))
-                            .into_any_element()
-                    }
-                } else {
-                    icon.with_animation(
-                        SharedString::from(format!("wake-agg-chev-{chevron_key}-{toggle_gen}")),
-                        Animation::new(Duration::from_millis(180))
-                            .with_easing(|t| motion::EASE_IN_OUT.at(t)),
+            .child(chevron);
+
+        let mut body = v_flex().w_full().gap(px(4.0)).child(header);
+        let reduced = ui::reduce_motion();
+        let dur = if reduced { motion::REDUCED } else { Duration::from_millis(180) };
+
+        if expanded {
+            let mut detail = v_flex().w_full().pt(px(2.0)).pl(px(2.0)).gap(px(4.0));
+            for (idx, row) in rows.iter().enumerate() {
+                detail = detail.child(self.aggregate_row(project, &key, idx, row, false, cx));
+            }
+            let detail_el: AnyElement = if toggle_gen == 0 {
+                detail.into_any_element()
+            } else {
+                detail
+                    .with_animation(
+                        SharedString::from(format!("wake-agg-open-{key}-{toggle_gen}")),
+                        Animation::new(dur).with_easing(|t| motion::EASE_IN_OUT.at(t)),
                         move |el, t| {
-                            let angle = if expanded {
-                                collapsed_angle * (1.0 - t)
-                            } else {
-                                collapsed_angle * t
-                            };
-                            el.with_transformation(Transformation::rotate(radians(angle)))
+                            let el = if reduced { el } else { el.relative().top(px(-4.0 * (1.0 - t))) };
+                            el.opacity(t)
                         },
                     )
                     .into_any_element()
-                };
-                row.child(chevron)
-            });
+            };
+            return body.child(detail_el).into_any_element();
+        }
 
-        let mut body = v_flex().w_full().gap(px(4.0)).child(header);
-
-        // When collapsed with >1 items, show compact inline thread refs preview (up to 4).
-        if !expanded && count > 1 {
-            let mut preview_refs: Vec<(u64, String)> = Vec::new();
-            for ev in &items {
-                for tr in &ev.threads {
-                    if !preview_refs.iter().any(|(_, r)| r == &tr.ref_key) {
-                        preview_refs.push((tr.number, tr.ref_key.clone()));
-                    }
-                    if preview_refs.len() >= 5 {
-                        break;
-                    }
-                }
-                if preview_refs.len() >= 5 {
-                    break;
-                }
-            }
-            if !preview_refs.is_empty() {
-                let preview = h_flex().flex_wrap().gap(px(10.0)).children(
-                    preview_refs.into_iter().enumerate().map(|(i, (num, ref_key))| {
-                        let p = project.to_owned();
-                        div()
-                            .id(SharedString::from(format!("wake-agg-ref-{key}-{i}")))
-                            .cursor_pointer()
-                            .text_size(px(11.0))
-                            .text_color(c("f_muted").opacity(0.7))
-                            .hover(|s| s.text_color(c("f_text")).underline())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_thread(p.clone(), num, window, cx);
-                            }))
-                            .child(ref_key)
-                    }),
+        // Collapsed: a compact line of the group's thread numbers (up to 5).
+        let preview_refs: Vec<(u64, String)> = rows
+            .iter()
+            .flat_map(|r| r.threads.iter())
+            .take(5)
+            .map(|tr| (tr.number, tr.ref_key.clone()))
+            .collect();
+        if !preview_refs.is_empty() {
+            let mut preview = h_flex().flex_wrap().gap(px(10.0));
+            for (i, (num, ref_key)) in preview_refs.into_iter().enumerate() {
+                let p = project.to_owned();
+                preview = preview.child(
+                    div()
+                        .id(SharedString::from(format!("wake-agg-ref-{key}-{i}")))
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .text_color(c("f_muted").opacity(0.7))
+                        .hover(|s| s.text_color(c("f_text")).underline())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_thread(p.clone(), num, window, cx);
+                        }))
+                        .child(ref_key),
                 );
-                let preview_el: AnyElement = if toggle_gen == 0 {
-                    preview.into_any_element()
-                } else {
-                    let reduced = ui::reduce_motion();
-                    let dur = if reduced { motion::REDUCED } else { Duration::from_millis(180) };
-                    preview
-                        .with_animation(
-                            SharedString::from(format!("wake-agg-close-{key}-{toggle_gen}")),
-                            Animation::new(dur).with_easing(|t| motion::EASE_IN_OUT.at(t)),
-                            move |el, t| {
-                                let el = if reduced { el } else { el.relative().top(px(3.0 * (1.0 - t))) };
-                                el.opacity(t)
-                            },
-                        )
-                        .into_any_element()
-                };
-                body = body.child(preview_el);
             }
-        } else if expanded || count == 1 {
-            let rows = items.into_iter().enumerate().map(|(idx, ev)| {
-                let d = format_relative_time(&ev.at);
-                let full_d = format_full_local_time(&ev.at);
-                let links = ev.threads.iter().enumerate().map(|(ti, tr)| {
-                    let p = project.to_owned();
-                    let n = tr.number;
-                    let ref_label = tr.ref_key.clone();
+            let preview_el: AnyElement = if toggle_gen == 0 {
+                preview.into_any_element()
+            } else {
+                preview
+                    .with_animation(
+                        SharedString::from(format!("wake-agg-close-{key}-{toggle_gen}")),
+                        Animation::new(dur).with_easing(|t| motion::EASE_IN_OUT.at(t)),
+                        move |el, t| {
+                            let el = if reduced { el } else { el.relative().top(px(3.0 * (1.0 - t))) };
+                            el.opacity(t)
+                        },
+                    )
+                    .into_any_element()
+            };
+            body = body.child(preview_el);
+        }
+
+        body.into_any_element()
+    }
+
+    /// One entry of a group: thread numbers first, summary, time on the right.
+    /// `standalone` is an entry shown without a group heading, in the heading's
+    /// text style.
+    fn aggregate_row(
+        &self,
+        project: &str,
+        key: &str,
+        idx: usize,
+        row: &AggregateRow<'_>,
+        standalone: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ev = row.ev;
+        let rel_time = format_relative_time(&ev.at);
+        let full_time = format_full_local_time(&ev.at);
+        let refs: Vec<&str> = row.threads.iter().map(|tr| tr.ref_key.as_str()).collect();
+        let summary = strip_leading_refs(&ev.summary, &refs);
+        let (text_size, text_color, time_size, time_color) = if standalone {
+            (12.5, c("f_text").opacity(0.78), 10.5, c("f_muted").opacity(0.65))
+        } else {
+            (12.0, c("f_muted"), 11.0, c("f_muted"))
+        };
+
+        let mut line = h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(8.0))
+            .py(px(if standalone { 0.0 } else { 2.0 }));
+
+        if !row.threads.is_empty() {
+            let mut links = h_flex()
+                .flex_none()
+                .max_w(px(150.0))
+                .flex_wrap()
+                .gap_x(px(6.0))
+                .pt(px(if standalone { 1.0 } else { 0.0 }));
+            for (ti, tr) in row.threads.iter().enumerate() {
+                let p = project.to_owned();
+                let n = tr.number;
+                links = links.child(
                     div()
                         .id(SharedString::from(format!("wake-agg-item-{key}-{idx}-{ti}")))
                         .cursor_pointer()
+                        .whitespace_nowrap()
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c("f_muted"))
@@ -1128,72 +1180,49 @@ impl FennecWindow {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_thread(p.clone(), n, window, cx);
                         }))
-                        .child(ref_label)
-                });
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap(px(6.0))
-                    .py(px(2.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .text_color(c("f_muted"))
-                            .child(ev.summary.clone()),
-                    )
-                    .children(links)
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("wake-agg-item-time-{key}-{idx}")))
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_size(px(11.0))
-                            .text_color(c("f_muted"))
-                            .tooltip(move |_, cx| {
-                                let label = full_d.clone();
-                                cx.new(move |_| WakeTimeTip(label)).into()
-                            })
-                            .child(d),
-                    )
-            });
-            if count > 1 {
-                let detail = v_flex()
-                    .w_full()
-                    .pt(px(2.0))
-                    .pl(px(2.0))
-                    .gap(px(4.0))
-                    .children(rows);
-                let detail_el: AnyElement = if toggle_gen == 0 {
-                    detail.into_any_element()
-                } else {
-                    let reduced = ui::reduce_motion();
-                    let dur = if reduced { motion::REDUCED } else { Duration::from_millis(180) };
-                    detail
-                        .with_animation(
-                            SharedString::from(format!("wake-agg-open-{key}-{toggle_gen}")),
-                            Animation::new(dur).with_easing(|t| motion::EASE_IN_OUT.at(t)),
-                            move |el, t| {
-                                let el = if reduced { el } else { el.relative().top(px(-4.0 * (1.0 - t))) };
-                                el.opacity(t)
-                            },
-                        )
-                        .into_any_element()
-                };
-                body = body.child(detail_el);
+                        .child(tr.ref_key.clone()),
+                );
             }
+            line = line.child(links);
         }
 
-        body.into_any_element()
+        line.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(text_size))
+                .text_color(text_color)
+                .child(summary),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("wake-agg-item-time-{key}-{idx}")))
+                .flex_none()
+                .whitespace_nowrap()
+                .text_size(px(time_size))
+                .text_color(time_color)
+                .tooltip(move |_, cx| {
+                    let label = full_time.clone();
+                    cx.new(move |_| WakeTimeTip(label)).into()
+                })
+                .child(rel_time),
+        )
+        .into_any_element()
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RoutineGroupKind {
     Accepted,
     Filed,
     Updated,
+}
+
+/// One entry of an aggregated group with the threads it still leads with
+/// after the day's de-duplication.
+struct AggregateRow<'a> {
+    ev: &'a WakeRecord,
+    threads: Vec<&'a WakeThreadRef>,
 }
 
 enum TimelineNode<'a> {
@@ -1201,7 +1230,7 @@ enum TimelineNode<'a> {
     Aggregate {
         key: String,
         kind: RoutineGroupKind,
-        items: Vec<&'a WakeRecord>,
+        rows: Vec<AggregateRow<'a>>,
     },
 }
 
@@ -1219,28 +1248,49 @@ fn classify_record(ev: &WakeRecord) -> Option<RoutineGroupKind> {
     }
 }
 
-fn build_month_nodes<'a>(month_idx: usize, events: &[&'a WakeRecord]) -> Vec<TimelineNode<'a>> {
+/// The group heading counts threads, not entries; an entry that names no
+/// thread counts as one.
+fn aggregate_thread_count(rows: &[AggregateRow<'_>]) -> usize {
+    rows.iter().map(|r| r.threads.len().max(1)).sum()
+}
+
+/// One local day's timeline nodes from its events, newest first.
+///
+/// FEN-1385: within a day a thread appears once across the Filed, Accepted
+/// and Updated groups. Its newest entry decides the group and the summary;
+/// older entries lose that thread, and an entry left with no thread of its
+/// own is dropped.
+fn build_day_nodes<'a>(day_idx: usize, events: &[&'a WakeRecord]) -> Vec<TimelineNode<'a>> {
     let mut nodes: Vec<TimelineNode<'a>> = Vec::new();
-    let mut accepted: Vec<&'a WakeRecord> = Vec::new();
-    let mut filed: Vec<&'a WakeRecord> = Vec::new();
-    let mut updated: Vec<&'a WakeRecord> = Vec::new();
+    let mut accepted: Vec<AggregateRow<'a>> = Vec::new();
+    let mut filed: Vec<AggregateRow<'a>> = Vec::new();
+    let mut updated: Vec<AggregateRow<'a>> = Vec::new();
     let mut highlights: Vec<&'a WakeRecord> = Vec::new();
+    let mut seen: HashSet<&'a str> = HashSet::new();
 
     for &ev in events {
-        match classify_record(ev) {
-            Some(RoutineGroupKind::Accepted) => accepted.push(ev),
-            Some(RoutineGroupKind::Filed) => filed.push(ev),
-            Some(RoutineGroupKind::Updated) => updated.push(ev),
-            None => highlights.push(ev),
+        let Some(kind) = classify_record(ev) else {
+            highlights.push(ev);
+            continue;
+        };
+        let threads: Vec<&'a WakeThreadRef> =
+            ev.threads.iter().filter(|tr: &&'a WakeThreadRef| seen.insert((*tr).ref_key.as_str())).collect();
+        if threads.is_empty() && !ev.threads.is_empty() {
+            continue;
+        }
+        let row = AggregateRow { ev, threads };
+        match kind {
+            RoutineGroupKind::Accepted => accepted.push(row),
+            RoutineGroupKind::Filed => filed.push(row),
+            RoutineGroupKind::Updated => updated.push(row),
         }
     }
 
-    // Place highlights interleaved or leading, with aggregated routine summaries cleanly grouped.
     if !filed.is_empty() {
         nodes.push(TimelineNode::Aggregate {
-            key: format!("m{month_idx}-filed"),
+            key: format!("m{day_idx}-filed"),
             kind: RoutineGroupKind::Filed,
-            items: filed,
+            rows: filed,
         });
     }
     for ev in highlights {
@@ -1248,19 +1298,53 @@ fn build_month_nodes<'a>(month_idx: usize, events: &[&'a WakeRecord]) -> Vec<Tim
     }
     if !accepted.is_empty() {
         nodes.push(TimelineNode::Aggregate {
-            key: format!("m{month_idx}-accepted"),
+            key: format!("m{day_idx}-accepted"),
             kind: RoutineGroupKind::Accepted,
-            items: accepted,
+            rows: accepted,
         });
     }
     if !updated.is_empty() {
         nodes.push(TimelineNode::Aggregate {
-            key: format!("m{month_idx}-updated"),
+            key: format!("m{day_idx}-updated"),
             kind: RoutineGroupKind::Updated,
-            items: updated,
+            rows: updated,
         });
     }
     nodes
+}
+
+/// Drops a parenthesized mention of threads the row already leads with, such
+/// as the tail of "Shipped the patrol change (FEN-1383)". Parentheses holding
+/// anything else stay.
+fn strip_leading_refs(summary: &str, refs: &[&str]) -> String {
+    if refs.is_empty() {
+        return summary.to_owned();
+    }
+    let mut out = String::with_capacity(summary.len());
+    let mut rest = summary;
+    while let Some(open) = rest.find(['(', '\u{ff08}']) {
+        let open_len = rest[open..].chars().next().map_or(1, char::len_utf8);
+        let after = &rest[open + open_len..];
+        let Some(close) = after.find([')', '\u{ff09}']) else {
+            break;
+        };
+        let close_len = after[close..].chars().next().map_or(1, char::len_utf8);
+        let mut tokens = after[..close]
+            .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '/' | '\u{ff0c}' | '\u{3001}'))
+            .filter(|t| !t.is_empty())
+            .peekable();
+        let only_refs =
+            tokens.peek().is_some() && tokens.all(|t| refs.iter().any(|r| r.eq_ignore_ascii_case(t)));
+        if only_refs {
+            out.push_str(rest[..open].trim_end());
+        } else {
+            out.push_str(&rest[..open + open_len + close + close_len]);
+        }
+        rest = &after[close + close_len..];
+    }
+    out.push_str(rest);
+    let out = out.trim();
+    if out.is_empty() { summary.to_owned() } else { out.to_owned() }
 }
 
 struct WakeCellTip {
@@ -1522,8 +1606,11 @@ fn wake_cell_range(date: &str, start_hour: usize, language: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{feed_has_no_activity, wake_cell_range};
-    use crate::board::WakeupsFeed;
+    use super::{
+        RoutineGroupKind, TimelineNode, aggregate_thread_count, build_day_nodes, feed_has_no_activity,
+        strip_leading_refs, wake_cell_range,
+    };
+    use crate::board::{WakeRecord, WakeupsFeed};
     use serde_json::json;
 
     #[test]
@@ -1567,5 +1654,99 @@ mod tests {
         }))
         .unwrap();
         assert!(!feed_has_no_activity(&with_heat));
+    }
+
+    fn activity(id: &str, kind: &str, summary: &str, threads: &[u64]) -> WakeRecord {
+        serde_json::from_value(json!({
+            "id": id,
+            "at": "2026-12-14T02:00:00Z",
+            "kind": kind,
+            "summary": summary,
+            "threads": threads
+                .iter()
+                .map(|n| json!({"ref": format!("FEN-{n}"), "number": n}))
+                .collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    /// FEN-1385: (kind, entry id, thread refs) of each aggregated group.
+    fn groups(nodes: &[TimelineNode<'_>]) -> Vec<(RoutineGroupKind, Vec<(String, Vec<String>)>, usize)> {
+        nodes
+            .iter()
+            .filter_map(|node| match node {
+                TimelineNode::Aggregate { kind, rows, .. } => Some((
+                    *kind,
+                    rows.iter()
+                        .map(|r| (r.ev.id.clone(), r.threads.iter().map(|t| t.ref_key.clone()).collect()))
+                        .collect(),
+                    aggregate_thread_count(rows),
+                )),
+                TimelineNode::Highlight(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn day_shows_each_thread_once_in_its_newest_group() {
+        // Newest first, as the feed delivers them.
+        let events = [
+            activity("a6", "accepted", "Roadmap removed everywhere", &[1378]),
+            activity("a5", "accepted", "Patrol wakes on change (FEN-1383)", &[1383]),
+            activity("a4", "accepted", "Roadmap removed from iOS", &[1378]),
+            activity("a3", "filed", "Remove the rest of Roadmap", &[1378]),
+            activity("a2", "accepted", "Reprovision reports the failing step", &[1374]),
+            activity("a1", "filed", "Provisioning retries every minute", &[1373, 1374]),
+        ];
+        let refs: Vec<&WakeRecord> = events.iter().collect();
+        let got = groups(&build_day_nodes(0, &refs));
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            vec![
+                (RoutineGroupKind::Filed, vec![("a1".to_string(), s(&["FEN-1373"]))], 1),
+                (
+                    RoutineGroupKind::Accepted,
+                    vec![
+                        ("a6".to_string(), s(&["FEN-1378"])),
+                        ("a5".to_string(), s(&["FEN-1383"])),
+                        ("a2".to_string(), s(&["FEN-1374"])),
+                    ],
+                    3
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn day_keeps_entries_without_threads_and_counts_threads() {
+        let events = [
+            activity("a3", "update", "Two threads moved", &[10, 11]),
+            activity("a2", "update", "Housekeeping", &[]),
+            activity("a1", "update", "More housekeeping", &[]),
+        ];
+        let refs: Vec<&WakeRecord> = events.iter().collect();
+        let got = groups(&build_day_nodes(0, &refs));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1.len(), 3);
+        assert_eq!(got[0].2, 4);
+    }
+
+    #[test]
+    fn strip_leading_refs_drops_only_parentheses_naming_shown_threads() {
+        assert_eq!(
+            strip_leading_refs("\u{5df2}\u{4e0a}\u{7ebf}\u{ff08}FEN-1383\u{ff09}", &["FEN-1383"]),
+            "\u{5df2}\u{4e0a}\u{7ebf}"
+        );
+        assert_eq!(strip_leading_refs("Shipped (FEN-1383) today", &["FEN-1383"]), "Shipped today");
+        assert_eq!(
+            strip_leading_refs("Fixed (FEN-1, FEN-2)", &["FEN-1", "FEN-2"]),
+            "Fixed"
+        );
+        assert_eq!(strip_leading_refs("Follows up (FEN-9)", &["FEN-1"]), "Follows up (FEN-9)");
+        assert_eq!(strip_leading_refs("Done (see FEN-1)", &["FEN-1"]), "Done (see FEN-1)");
+        assert_eq!(strip_leading_refs("FEN-1 moved", &["FEN-1"]), "FEN-1 moved");
+        assert_eq!(strip_leading_refs("(FEN-1)", &["FEN-1"]), "(FEN-1)");
+        assert_eq!(strip_leading_refs("Open (paren", &["FEN-1"]), "Open (paren");
     }
 }
