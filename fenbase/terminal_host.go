@@ -99,6 +99,14 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 			stopAgent()
 			return nil, err
 		}
+		// As on a Fennec cloud computer: every interactive Claude session
+		// here is started in bypassPermissions mode (nativeTerminalCommand),
+		// so its one-time warning about that mode, whose default answer is
+		// to exit, is recorded as accepted. No permission changes with it.
+		if err := setup.AcceptClaudeBypassMode(agentHome); err != nil {
+			stopAgent()
+			return nil, err
+		}
 		sandbox.Environment = append(sandbox.Environment, "IS_SANDBOX=1")
 	}
 	if session.Harness == "opencode" && strings.HasPrefix(config.Version, "2.") {
