@@ -21,6 +21,7 @@
 
 - Preserve uncommitted changes, existing credentials and cloud sessions. Never put secrets in argv, logs, RPC responses, prompts or the repository.
 - Tests, QA and external-client checks use an independent machine and cloud computer (a dedicated test account or `FENNEC_PURPOSE=isolated-v1`) with `FENNEC_TEST_MODE=1`, never the user's production account, `shared-v1` cloud computer, settings, device list or MacBook windows (FEN-697).
+- A session you create on the user's own Fenbase context (`fenbase-dev`) to check something is yours to remove: stop and delete it (`session.stop`, `session.delete`) before you report, and list any you could not remove. Never delete a session you did not create (FEN-1388).
 - An external user's cloud computer is read-only unless separately authorized: do not modify or restart it or contact the user (FEN-844).
 - Performance results carry the provenance listed in `docs/benchmarks/README.md`.
 - New implementation, tools and tests are Go. Swift/AppKit, WebView JavaScript and build shell keep their existing roles.

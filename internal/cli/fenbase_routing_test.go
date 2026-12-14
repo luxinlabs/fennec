@@ -413,14 +413,75 @@ func TestFenbaseStartForwardsShellModelProjectToSessionCreate(t *testing.T) {
 			}
 		})
 	}
-	// The model reached session.create: the session the failed start left
-	// behind carries it.
-	var listing fenbaseSessionListPayload
-	if err := h.current().Call(ctx, "sessions.list", "", nil, &listing); err != nil {
-		t.Fatal(err)
+	// FEN-1388: the model start got as far as creating its session before
+	// the launch failed. A failed launch removes the session it created, so
+	// nothing is left in the list.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var listing fenbaseSessionListPayload
+		if err := h.current().Call(ctx, "sessions.list", "", nil, &listing); err != nil {
+			t.Fatal(err)
+		}
+		if len(listing.Sessions) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sessions after the failed starts = %+v, want none", listing.Sessions)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if len(listing.Sessions) != 1 || listing.Sessions[0].Model != "gpt-5" {
-		t.Fatalf("sessions after the starts = %+v, want one with model gpt-5", listing.Sessions)
+}
+
+// FEN-1388: a launch is named by its request identifier. However often the
+// same request reaches the daemon, it is carried out once and every caller
+// gets that one result; a failed launch can be tried again.
+func TestFenbaseLaunchOnceRunsARequestOnce(t *testing.T) {
+	h := &fenbaseControl{}
+	ctx := context.Background()
+	release := make(chan struct{})
+	var mu sync.Mutex
+	runs := 0
+	start := func() (any, error) {
+		mu.Lock()
+		runs++
+		mu.Unlock()
+		<-release
+		return "session-1", nil
+	}
+	results := make(chan any, 3)
+	for range 3 {
+		go func() {
+			value, err := h.launchOnce(ctx, "request-1", start)
+			if err != nil {
+				results <- err
+				return
+			}
+			results <- value
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	for range 3 {
+		if value := <-results; value != "session-1" {
+			t.Fatalf("launchOnce = %v, want session-1", value)
+		}
+	}
+	// A repeat after the launch finished still gets the same session.
+	if value, err := h.launchOnce(ctx, "request-1", start); err != nil || value != "session-1" {
+		t.Fatalf("repeated launchOnce = %v, %v", value, err)
+	}
+	if runs != 1 {
+		t.Fatalf("the launch ran %d times, want 1", runs)
+	}
+	failures := 0
+	fail := func() (any, error) { failures++; return nil, errors.New("no") }
+	for range 2 {
+		if _, err := h.launchOnce(ctx, "request-2", fail); err == nil {
+			t.Fatal("failed launch reported success")
+		}
+	}
+	if failures != 2 {
+		t.Fatalf("a failed launch was retried %d times, want 2", failures)
 	}
 }
 

@@ -187,6 +187,21 @@ func TestFenbaseControlSessionsRoundTrip(t *testing.T) {
 		}
 	}
 
+	// FEN-1388: the model start created its session and then failed to
+	// launch it; a failed launch removes its session.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var left fenbaseSessionListPayload
+		if err := h.current().Call(ctx, "sessions.list", "", nil, &left); err != nil {
+			t.Fatal(err)
+		}
+		if len(left.Sessions) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("failed start left sessions behind: %+v", left.Sessions)
+		}
+	}
+
 	// Create a session directly on Fenbase and list it via explicit handleSession + waitSessions.
 	var created agentservice.Session
 	if err := h.current().Call(ctx, "session.create", "", map[string]string{"harness": "codex"}, &created); err != nil {
@@ -198,9 +213,7 @@ func TestFenbaseControlSessionsRoundTrip(t *testing.T) {
 	}
 	listing := res.(map[string]any)
 	terminals := listing["terminals"].([]map[string]any)
-	// The model start above left its session behind (created, never
-	// launched), so the new one is listed next to it.
-	if len(terminals) != 2 || !slices.ContainsFunc(terminals, func(terminal map[string]any) bool {
+	if len(terminals) != 1 || !slices.ContainsFunc(terminals, func(terminal map[string]any) bool {
 		return terminal["id"] == normalizeFenbaseSessionID(created.ID)
 	}) {
 		t.Fatalf("unexpected terminals: %+v", terminals)

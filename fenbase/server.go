@@ -612,12 +612,26 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		}
 		return sessions, nil
 	case "session.create":
+		// FEN-1388: request_id makes creation idempotent. A caller that
+		// cannot tell whether its request arrived repeats it with the same
+		// identifier and gets the session that request already created.
+		if len(input.Request) > 128 || strings.ContainsAny(input.Request, "\x00\r\n") {
+			return nil, errors.New("invalid request_id")
+		}
+		if existing, found := createdByRequest(state, workspace.ID, current.ID, input.Request); found {
+			return existing, nil
+		}
 		session, err := server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
 		session.NativeUI = input.NativeUI
+		session.CreateRequest = input.Request
 		if err != nil {
 			return nil, err
 		}
 		err = server.Store.Update(func(next *State) error {
+			if existing, found := createdByRequest(*next, workspace.ID, current.ID, input.Request); found {
+				session = existing
+				return nil
+			}
 			id, err := newSessionID(next)
 			if err != nil {
 				return err

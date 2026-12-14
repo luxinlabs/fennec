@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // fenbaseServiceContext is the Fenbase context selected as the service for
@@ -54,6 +56,9 @@ func runAgentFenbase(home, name, agent, directory string, arguments []string, in
 		"agent":               agent,
 		"directory":           directory,
 		"arguments":           arguments,
+		// FEN-1388: names this launch, so it makes one session however
+		// often the request is delivered.
+		"request_id": uuid.NewString(),
 	}
 	if err := (control.Client{Socket: socket}).Call(ctx, "sessions.start", params, &started); err != nil {
 		loading.Fail()

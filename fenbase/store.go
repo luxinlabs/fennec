@@ -521,6 +521,20 @@ func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeT
 
 // newSessionID returns an unused session ID in the format the rest of Fennec
 // (previews, session names) accepts. Call it inside Store.Update.
+// createdByRequest finds the session one owner's creation request made in a
+// workspace. An empty request identifier never matches.
+func createdByRequest(state State, workspace, owner, request string) (Session, bool) {
+	if request == "" {
+		return Session{}, false
+	}
+	for _, session := range state.Sessions {
+		if session.CreateRequest == request && session.Workspace == workspace && session.Owner == owner {
+			return session, true
+		}
+	}
+	return Session{}, false
+}
+
 func newSessionID(state *State) (string, error) {
 	for {
 		id, err := sessionid.Random()

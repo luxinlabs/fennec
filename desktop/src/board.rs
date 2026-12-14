@@ -1000,21 +1000,39 @@ pub fn start_session(agent: &str) -> Result<String> {
 }
 
 /// FEN-1363: builds the explicit Fenbase `sessions.start` payload.
-fn start_fenbase_session_params(agent: &str, context: &str) -> Value {
+/// FEN-1388: `request` names this launch; the daemon and the server make one
+/// session for it however often the request reaches them.
+fn start_fenbase_session_params(agent: &str, context: &str, request: &str) -> Value {
     json!({
         "backend": "fenbase",
         "expected_runtime_id": format!("fenbase:{context}"),
         "agent": agent,
         "project": "",
         "model": "",
-        "message": ""
+        "message": "",
+        "request_id": request
     })
+}
+
+/// FEN-1388: a new identifier for one New session: this process, the time
+/// and a count, so no two launches share one.
+fn launch_request_id() -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("desktop-{}-{nanos}-{count}", std::process::id())
 }
 
 /// FEN-1363: starts a session on the selected Fenbase context; its name.
 /// The daemon honors Fenbase's per-agent cloud/local location preference.
 pub fn start_fenbase_session(agent: &str, context: &str) -> Result<String> {
-    let r = crate::control::call("sessions.start", start_fenbase_session_params(agent, context))?;
+    let r = crate::control::call(
+        "sessions.start",
+        start_fenbase_session_params(agent, context, &launch_request_id()),
+    )?;
     Ok(r["session_id"].as_str().unwrap_or_default().to_owned())
 }
 
@@ -1773,16 +1791,22 @@ mod fenbase_board_tests {
     #[test]
     fn start_fenbase_session_params_bind_backend_and_runtime() {
         assert_eq!(
-            super::start_fenbase_session_params("codex", "fenbase-dev"),
+            super::start_fenbase_session_params("codex", "fenbase-dev", "launch-1"),
             json!({
                 "backend": "fenbase",
                 "expected_runtime_id": "fenbase:fenbase-dev",
                 "agent": "codex",
                 "project": "",
                 "model": "",
-                "message": ""
+                "message": "",
+                "request_id": "launch-1"
             })
         );
+    }
+
+    #[test]
+    fn every_launch_gets_its_own_request_id() {
+        assert_ne!(super::launch_request_id(), super::launch_request_id());
     }
 
     #[test]

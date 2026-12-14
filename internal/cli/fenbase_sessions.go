@@ -620,7 +620,37 @@ func (h *fenbaseControl) handleSession(ctx context.Context, operation string, ra
 // explicitly selects Fenbase (backend:"fenbase" or expected_runtime_id:"fenbase:...").
 // Shell is not rejected client-side; parsed Model and Project are forwarded to
 // session.create, and unsupported capabilities surface as explicit not_supported.
+//
+// FEN-1388: request_id names the launch. Repeating it returns the launch
+// already made instead of a second session, and a launch that fails after
+// its session was created removes that session.
 func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) (any, bool, error) {
+	var request struct {
+		Backend           string `json:"backend"`
+		ExpectedRuntimeID string `json:"expected_runtime_id"`
+		RequestID         string `json:"request_id"`
+	}
+	if json.Unmarshal(raw, &request) != nil || !validFenbaseLaunchRequest(request.RequestID) {
+		return nil, true, &control.Fault{Code: "invalid_params", Message: "Invalid session"}
+	}
+	targetsFenbase, routeErr := classifyExplicitSessionBackend(request.Backend, request.ExpectedRuntimeID)
+	if routeErr != nil {
+		return nil, true, routeErr
+	}
+	if !targetsFenbase {
+		return nil, false, nil
+	}
+	if request.RequestID == "" {
+		return h.startSessionOnce(ctx, raw, uuid.NewString())
+	}
+	value, err := h.launchOnce(ctx, request.RequestID, func() (any, error) {
+		value, _, err := h.startSessionOnce(ctx, raw, request.RequestID)
+		return value, err
+	})
+	return value, true, err
+}
+
+func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessage, request string) (any, bool, error) {
 	var params struct {
 		Backend           string `json:"backend"`
 		ExpectedRuntimeID string `json:"expected_runtime_id"`
@@ -688,7 +718,7 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 	if err != nil {
 		return nil, true, err
 	}
-	createParams := map[string]any{"harness": agent, "native_ui": true}
+	createParams := map[string]any{"harness": agent, "native_ui": true, "request_id": request}
 	if model != "" {
 		createParams["model"] = model
 	}
@@ -699,6 +729,11 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 	defer cancel()
 	var created agentservice.Session
 	if err := link.Call(callCtx, "session.create", "", createParams, &created); err != nil {
+		if !fenbaseCreateRejected(err) {
+			// No answer: the session may exist. Find it by its request and
+			// remove it, so a timeout never leaves a session behind.
+			h.discardFailedLaunch(link, runCtx, "", createParams)
+		}
 		if !h.isEnabled() {
 			return nil, true, fenbaseDisabledFault()
 		}
@@ -708,12 +743,14 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 		return nil, true, fenbaseFault("launch_failed", err)
 	}
 	if err := link.Call(callCtx, "session.start", created.ID, nil, nil); err != nil {
+		h.discardFailedLaunch(link, runCtx, created.ID, createParams)
 		if !h.isEnabled() {
 			return nil, true, fenbaseDisabledFault()
 		}
 		return nil, true, fenbaseFault("launch_failed", err)
 	}
 	if err := link.WaitReady(callCtx, created.ID); err != nil {
+		h.discardFailedLaunch(link, runCtx, created.ID, createParams)
 		if !h.isEnabled() {
 			return nil, true, fenbaseDisabledFault()
 		}

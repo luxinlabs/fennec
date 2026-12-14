@@ -51,6 +51,9 @@ type fenbaseControl struct {
 	// loginTerminals are the agent sign-ins the server is running, by
 	// context and login ID.
 	loginTerminals map[string]string
+	// launches are the sessions.start requests in progress or answered, by
+	// the caller's request identifier (FEN-1388).
+	launches map[string]*fenbaseLaunch
 }
 
 func fenbaseDisabledFault() error {

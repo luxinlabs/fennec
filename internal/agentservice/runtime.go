@@ -59,7 +59,10 @@ type Session struct {
 	ForkTurn     string     `json:"fork_turn,omitempty"`
 	NativeID     string     `json:"native_id,omitempty"`
 	NativeUI     bool       `json:"native_ui,omitempty"`
-	Error        string     `json:"error,omitempty"`
+	// CreateRequest is the caller's identifier for the request that created
+	// this session; repeating that request returns this session (FEN-1388).
+	CreateRequest string `json:"create_request,omitempty"`
+	Error         string `json:"error,omitempty"`
 	// Model is this session's own model; empty uses the agent's default.
 	Model string `json:"model,omitempty"`
 	// Project is the board project the session was started in.
