@@ -277,7 +277,7 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 	attachment.host.mu.Unlock()
 	switch method {
 	case "initialize", "initialized", "model/list", "account/read", "account/rateLimits/read", "config/read", "configRequirements/read", "mcpServerStatus/list", "skills/list", "plugin/list", "experimentalFeature/list", "collaborationMode/list":
-	case "thread/resume", "thread/read", "thread/turns/list", "thread/name/set", "turn/start", "turn/steer", "turn/interrupt", "thread/compact/start", "thread/unsubscribe":
+	case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list", "thread/name/set", "turn/start", "turn/steer", "turn/interrupt", "thread/compact/start", "thread/unsubscribe":
 		var requested string
 		json.Unmarshal(params["threadId"], &requested)
 		if requested != thread {

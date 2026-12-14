@@ -760,6 +760,12 @@ func (host *Host) Stop() {
 	}
 	if host.command != nil && host.command.Process != nil {
 		syscall.Kill(-host.command.Process.Pid, syscall.SIGKILL)
+		host.command.Process.Kill()
+	}
+	if host.nativeSocket != "" && host.input != nil {
+		// The socket reader must not keep shutdown waiting for a WebSocket
+		// close frame from the process we have just terminated.
+		host.input.Close()
 	}
 }
 
