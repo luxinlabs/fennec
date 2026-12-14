@@ -68,6 +68,11 @@ type fenbaseControl struct {
 	streamClient *fenbase.Client
 	stream       *terminalstream.Transport
 	streamServed *bool
+	// offeredLaunches are the new sessions sessions.start has named whose
+	// viewers have not connected yet, by session.
+	offeredLaunches map[string]fenbaseOfferedLaunch
+	// preparedClient is the connection whose stream was opened ahead of use.
+	preparedClient *fenbase.Client
 }
 
 func fenbaseDisabledFault() error {

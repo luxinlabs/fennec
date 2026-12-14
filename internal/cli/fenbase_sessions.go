@@ -325,6 +325,7 @@ func (h *fenbaseControl) fetchSessions(ctx context.Context, runCtx context.Conte
 		}
 		h.rememberListing(fenbaseRuntimeID(status), payload)
 	}
+	go h.prepareLaunches(runCtx, link, fenbaseRuntimeID(status))
 	local, err := h.localFenbaseTerminals(callCtx, fenbaseRuntimeID(status))
 	if err != nil {
 		return nil, "", err
@@ -736,6 +737,16 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 	message, err := fenbaseProjectIntro(ctx, link, project, message)
 	if err != nil {
 		return nil, true, err
+	}
+	// FEN-1395: a plain New session costs one round trip, as a typed agent
+	// command does. The daemon offers the launch as a terminal stream and
+	// answers at once; the window's attach command connects to that stream,
+	// and its one frame creates, starts and shows the session. A session with
+	// a first message is created here, so it runs whether or not it is viewed.
+	if message == "" && located != nil {
+		if id, offered := h.offerLaunch(runCtx, link, runtimeID, agent); offered {
+			return map[string]string{"session_id": id, "runtime_id": runtimeID, "location": "cloud"}, true, nil
+		}
 	}
 	// The agent runs its own terminal UI on the server; the attach command
 	// views it through Fennec's terminal stream (FEN-1395).
