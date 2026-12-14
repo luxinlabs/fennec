@@ -265,6 +265,9 @@ func serveLaunchBroker(ctx context.Context, home string, configuration func() br
 		if !request.CloudWorkspace {
 			return launcher.LaunchPlan{}, fmt.Errorf("direct terminal requires cloud workspace")
 		}
+		// The client completes the journal with its original intent, including
+		// the original Claude settings indexes. Only the cloud launch is rewritten.
+		requested := intent
 		if intent, err = resumeLocalSession(operation, channel, intent); err != nil {
 			return launcher.LaunchPlan{}, err
 		}
@@ -280,7 +283,7 @@ func serveLaunchBroker(ctx context.Context, home string, configuration func() br
 		} else {
 			control = shared.ControlPath()
 		}
-		if err := journal.Reserve(operation, intent); err != nil {
+		if err := journal.Reserve(operation, requested); err != nil {
 			return launcher.LaunchPlan{}, err
 		}
 		streamPath := ""
