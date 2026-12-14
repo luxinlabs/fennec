@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -53,6 +54,7 @@ type hostTerminal struct {
 	core                                *terminalCore
 	address, home, agentHome, directory string
 	status                              string
+	stopRequested                       atomic.Bool
 }
 
 func (terminal *hostTerminal) call(method string, params map[string]any) (json.RawMessage, error) {
@@ -71,7 +73,10 @@ func (terminal *hostTerminal) send(text string) error {
 	_, err := terminal.call("terminal.send", map[string]any{"text": text, "force": false})
 	return err
 }
-func (terminal *hostTerminal) stop() { terminal.call("terminal.kill", nil) }
+func (terminal *hostTerminal) stop() {
+	terminal.stopRequested.Store(true)
+	terminal.call("terminal.kill", nil)
+}
 func terminalAgentHome(home, id string, environment []string) string {
 	locations := map[string][2]string{"claude": {"CLAUDE_CONFIG_DIR", ".claude"}, "pi": {"PI_CODING_AGENT_DIR", ".pi/agent"}, "kimi": {"KIMI_CODE_HOME", ".kimi-code"}, "opencode": {"XDG_DATA_HOME", ".local/share"}, "cursor": {"CURSOR_CONFIG_DIR", ".cursor"}, "grok": {"GROK_HOME", ".grok"}}
 	location := locations[id]
@@ -208,6 +213,13 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
+			// A service manager can terminate the resident hc connection along
+			// with the server. A failed kill on that connection is not a stopped
+			// terminal. Retry this idempotent stop after reconnecting, so shutdown
+			// cannot wait forever for a persistent child that never got the signal.
+			if terminal.stopRequested.Load() {
+				terminal.call("terminal.kill", nil)
+			}
 			raw, err := terminal.call("terminal.get", nil)
 			if err != nil {
 				continue
