@@ -1622,6 +1622,14 @@
       "zh-CN": "无法重启 Fennec，请重试",
       "zh-TW": "無法重新啟動 Fennec，請重試"
     },
+    "ui.cloud_provider_confirmation_required": {
+      "en-GB": "Confirm provider access for this cloud computer before starting the agent or changing its model",
+      "en-US": "Confirm provider access for this cloud computer before starting the agent or changing its model",
+      "ja": "エージェントの起動やモデルの変更には、このクラウドコンピュータでのプロバイダーへのアクセスを確認してください",
+      "ko": "에이전트를 시작하거나 모델을 변경하려면 이 클라우드 컴퓨터의 공급자 액세스를 확인하세요",
+      "zh-CN": "请先确认这台云电脑的服务商访问授权，再启动智能体或切换模型",
+      "zh-TW": "請先確認這台雲端電腦的服務商存取授權，再啟動智慧體或切換模型"
+    },
     "ui.cloud_configuration_unconfirmed": {
       "en-GB": "Could not apply this model. Select it again to retry.",
       "en-US": "Could not apply this model. Select it again to retry.",

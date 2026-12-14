@@ -682,6 +682,20 @@ window.renderAgents = agents => {
       detail.querySelector('.takeover-status').textContent = !enabled || readyAgents.has(agent.id) ? '' : route && route.status !== 'configured' ? (labels[route.status] || '') : enabled ? "[[i18n:ui.configuring_agent_models]]" : '';
 
       const statusNode = detail.querySelector('.takeover-status');
+      const needsConsent = !fenbase && enabled && route?.status === 'consent_required';
+      if (needsConsent) {
+        statusNode.textContent = "[[i18n:ui.cloud_provider_confirmation_required]]";
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.className = 'agent-model-empty-action is-primary';
+        confirm.textContent = "[[i18n:ui.enable_agent_confirm]]";
+        confirm.disabled = takeoverChanging || !!agentToggles.get(agent.id)?.action;
+        confirm.onclick = () => window.toggleAgentRunInCloud(agent, {confirm: true});
+        const actions = document.createElement('div');
+        actions.className = 'agent-model-empty-actions';
+        actions.append(confirm);
+        detail.append(actions);
+      }
       if (!readyAgents.has(agent.id)) {
         const recoveryLabels = {model_authentication_required:"[[i18n:ui.model_credentials_expired_sign_in_again]]", model_access_denied:"[[i18n:ui.model_access_denied_check_your_provider_s_limits]]"};
         if (recoveryLabels[route?.status]) statusNode.textContent = recoveryLabels[route.status];
@@ -734,7 +748,7 @@ window.renderAgents = agents => {
       if(!providerManaged){
         const location=enabled?'cloud':'local';const key=configAgent+':'+location;const account=nativeAccountStates.get(key);
         if(expandedAgent===agent.id&&!account&&!nativeAccountPending.has(key))loadNativeAccount(configAgent,location);
-        statusNode.hidden=true;statusNode.textContent='';
+        if (!needsConsent) {statusNode.hidden=true;statusNode.textContent='';}
         const card=document.createElement('div');card.className='native-account-card';card.setAttribute('aria-label',"[[i18n:ui.account]]");
         const entries=account?.status==='signed_in'&&account.accounts?.length?account.accounts:[null];
         for(const identity of entries){
@@ -894,7 +908,7 @@ window.renderAgents = agents => {
         // The choice is the agent's default for sessions started from now on; Fennec does not change sessions already running.
         if(modelControlShown){const note=document.createElement('p');note.className='agent-model-note';note.textContent="[[i18n:ui.model_applies_to_new_sessions]]";detail.append(note);}
         // A refused choice says so here; the picker alone would look as if nothing had been chosen.
-        if(modelControlShown&&modelSaveFailed===configAgent){const failed=document.createElement('p');failed.className='agent-model-note is-error';failed.setAttribute('role','status');failed.textContent="[[i18n:ui.cloud_configuration_unconfirmed]]";detail.append(failed);}
+        if(modelControlShown&&modelSaveFailed===configAgent&&!needsConsent){const failed=document.createElement('p');failed.className='agent-model-note is-error';failed.setAttribute('role','status');failed.textContent="[[i18n:ui.cloud_configuration_unconfirmed]]";detail.append(failed);}
       }
 
     }
@@ -2415,7 +2429,10 @@ window.renderAgentToggleResult = result => {
   if (!id) return;
   const key = id;
   const action = agentToggles.get(key)?.action || result.action;
-  if (result.ok) agentToggles.delete(key);
+  if (result.ok) {
+    agentToggles.delete(key);
+    if (modelSaveFailed === (key === 'codex-desktop' ? 'codex' : key)) modelSaveFailed = '';
+  }
   else {
     const reasons = {credentials_required: "[[i18n:ui.agent_toggle_sign_in_first]]", provider_import_unsupported: "[[i18n:ui.agent_toggle_import_unsupported]]", not_ready: "[[i18n:ui.agent_toggle_not_ready]]", provider_remove_failed: "[[i18n:ui.agent_toggle_remove_failed]]", model_unavailable: "[[i18n:ui.agent_toggle_models_pending]]"};
     agentToggles.set(key, {error: reasons[result.code] || result.error || "[[i18n:ui.agent_toggle_failed]]", failed: action, code: result.code});

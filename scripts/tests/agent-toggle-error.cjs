@@ -14,7 +14,7 @@ function panel() {
   const context = vm.createContext({
     window: {renderAgents() {}}, detectedAgents: [], pendingAgentRender: false,
     gatewayModels: [], gatewayCatalogState: '', gatewayCatalogError: '', gatewayCatalogByID: new Map(),
-    currentMenu: null, closeMenu() {}, activeTakeoverAgents: new Set(), readyAgents: new Set(), Map, JSON, Array,
+    currentMenu: null, closeMenu() {}, modelSaveFailed: '', activeTakeoverAgents: new Set(), readyAgents: new Set(), Map, JSON, Array,
   });
   vm.runInContext(toggles.replace('const agentToggles', 'var agentToggles') + catalog, context);
   return context;
@@ -44,3 +44,14 @@ vm.runInContext('var failed = agentToggles.get(agent.id);\n' + settle, p);
 p.window.renderModelCatalog([], []);
 assert.equal(p.agentToggles.get('codex').error, shown, 'a real failure must stay until something changed');
 console.log('PASS a failure stays while nothing changed');
+
+// Reconfirming provider access repairs a refused model change too. Its old
+// generic retry message must not reappear once the consent notice goes away.
+p = panel();
+p.modelSaveFailed = 'codex';
+p.window.renderAgentToggleResult({agent: 'codex', action: 'enable', ok: true});
+assert.equal(p.modelSaveFailed, '');
+p.modelSaveFailed = 'codex';
+p.window.renderAgentToggleResult({agent: 'claude', action: 'enable', ok: true});
+assert.equal(p.modelSaveFailed, 'codex');
+console.log('PASS confirmed provider access clears only its model failure');

@@ -153,6 +153,49 @@ func TestWaitForAgentBrokerAutoStartsStoppedAndBillingFailed(t *testing.T) {
 	<-done
 }
 
+func TestWaitForAgentBrokerExplainsProviderConsent(t *testing.T) {
+	t.Setenv("HOME", shortTempDir(t, "fen-consent-"))
+	t.Setenv("FENNEC_NO_AUTOSTART", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	handlers := map[string]control.Handler{
+		"daemon.ping": func(context.Context, json.RawMessage) (any, error) {
+			return map[string]any{"ok": true}, nil
+		},
+		"state.get": func(context.Context, json.RawMessage) (any, error) {
+			return map[string]any{
+				"account": map[string]any{"status": "authorized"},
+				"runtime": map[string]any{
+					"stage": "ready",
+					"events": map[string]any{"route_results": map[string]string{
+						"results": `[{"agent":"codex","model":"codex/gpt-6.3-astra","status":"consent_required"}]`,
+					}},
+				},
+				"services": map[string]any{
+					"broker_ready": true,
+					"selected":     []string{"agy", "codex"},
+					"active":       []string{"agy"},
+				},
+			}, nil
+		},
+	}
+	socket, err := controlSocket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- control.Serve(ctx, socket, handlers, func() { close(ready) }) }()
+	<-ready
+	defer func() { cancel(); <-done }()
+	err = waitForAgentBroker(ctx, "codex")
+	if err == nil || !strings.Contains(err.Error(), "provider access needs confirmation") || !strings.Contains(err.Error(), "confirm Run in cloud") {
+		t.Fatalf("consent refusal lost its recovery instruction: %v", err)
+	}
+	if err := waitForAgentBroker(ctx, "agy"); err != nil {
+		t.Fatalf("another configured agent was blocked: %v", err)
+	}
+}
+
 func TestClassifyAndMessageEveryUnreachableState(t *testing.T) {
 	home := t.TempDir()
 	cases := []struct {

@@ -472,6 +472,8 @@ func waitForAgentBroker(ctx context.Context, agent string) error {
 			for _, route := range routes {
 				if route.Agent == agent {
 					switch route.Status {
+					case "consent_required":
+						return fmt.Errorf("%s cloud provider access needs confirmation; open Fennec > Agents > %s and confirm Run in cloud before retrying", agent, agent)
 					case "verification_failed", "configuration_failed":
 						return fmt.Errorf("%s cloud model configuration could not be confirmed; open Fennec > Agents > %s and use Sync credentials or choose the model again", agent, agent)
 					case "credentials_required", "credentials_unavailable", "model_authentication_required":
