@@ -202,7 +202,7 @@ func TestGoalBecomesAgenda(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "INDEX.md"), []byte("# Index\n\n- [TASTE.md](TASTE.md) — t\n- [GOAL.md](GOAL.md) — g\n- [Old](old.md) — x\n"), 0600)
 	os.WriteFile(filepath.Join(dir, "GOAL.md"), []byte("---\ntype: Goal\ntitle: GOAL.md\ntags: [fixed]\n---\n\n# Goal\n\n## What the project is for\n\n- Hand work to agents (FEN-298)\n\n## Current priorities\n\n- Idle CPU (#287)\n- Proactive owner agent (FEN-441)\n\n## Users\n\n- Solo developers\n\n## Not now\n\n- Another model (#85)\n"), 0600)
 	os.WriteFile(filepath.Join(dir, ".changes.jsonl"), []byte(`{"at":"2026-12-01T10:00:00Z","by":"owner agent","id":"GOAL","action":"append","section":"Current priorities","summary":"- Idle CPU (#287)","why":"#287"}`+"\n"), 0600)
-	c, err := s.Agenda(p.ID)
+	c, _, err := s.KnowledgeDoc(p.ID, AgendaDoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestGoalBecomesAgenda(t *testing.T) {
 	if _, _, err := s.EditKnowledge(p.ID, KnowledgeEdit{ID: "goal", Action: KnowledgeAppend, Section: "Working", Text: "- [ ] Milestone: idle CPU 5% → under 1%", Why: "#652", By: "owner agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.Agenda(p.ID); !strings.Contains(c.Body, "- [ ] Milestone: idle CPU 5% → under 1%\n\n## Next") {
+	if c, _, _ := s.KnowledgeDoc(p.ID, AgendaDoc); !strings.Contains(c.Body, "- [ ] Milestone: idle CPU 5% → under 1%\n\n## Next") {
 		t.Fatalf("%q", c.Body)
 	}
 }

@@ -106,12 +106,11 @@ final class RoutineTests: XCTestCase {
         XCTAssertNil(image.thumbnail)
     }
 
-    func testChannelKeepsUnrelatedProposalsReadable() throws {
+    func testChannelHidesLegacyAgendaProposalsAndKeepsOtherProposals() throws {
         let data = Data(#"{"messages":[{"id":1,"body":"Agenda","proposal":{"action":"agenda","state":"pending","watcher":{}}},{"id":2,"body":"Keep CI healthy","proposal":{"action":"create","state":"started","watcher":{"name":"ci","title":"CI"}}}]}"#.utf8)
         let channel = try JSONDecoder().decode(RoutineChannel.self, from: data)
-        XCTAssertEqual(channel.messages?.count, 2)
-        XCTAssertFalse(channel.messages![0].proposal!.isRoutine)
-        XCTAssertTrue(channel.messages![1].proposal!.isRoutine)
+        XCTAssertEqual(channel.messages?.map(\.id), [2])
+        XCTAssertTrue(channel.messages![0].proposal!.isRoutine)
     }
 
     /// FEN-769 (#2949): an ended screen keeps its text and says what ended.

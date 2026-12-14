@@ -218,7 +218,7 @@ func FormatMainMessage(b *strings.Builder, m MainMessage, who string, loc *time.
 			}
 			fmt.Fprintf(b, "(Replying to message #%d by %s:)\n", q.ID, quoted)
 		} else {
-			b.WriteString("(Quoting Roadmap item:)\n")
+			b.WriteString("(Quoting:)\n")
 		}
 		if q.Body != "" {
 			for _, line := range strings.Split(q.Body, "\n") {

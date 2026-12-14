@@ -30,14 +30,7 @@ final class WorkspaceStore {
     /// read succeeds. Shorter failures keep the skeleton.
     var threadLoadFailed: Set<String> = []
     @ObservationIgnored private var threadFailingSince: [String: Date] = [:]
-    var knowledgeNotes: [String: KnowledgeConcept] = [:]
-    var knowledgeNoteLoading: Set<String> = []
-    var knowledgeNoteFailed: Set<String> = []
-    @ObservationIgnored var knowledgeReader: ((String) async throws -> Data)?
-    @ObservationIgnored var agendaWriter: ((String) async throws -> Data)?
     @ObservationIgnored var boardCaller: ((String, String, Any?) async throws -> Data)?
-    var agendaArchiving: Set<String> = []
-    private var agendaGeneration: [String: Int] = [:]
     var loaded = false
     /// The last read failed; the list shows what it had (38, 38b).
     var unavailable = false
@@ -268,12 +261,10 @@ final class WorkspaceStore {
         return channel
     }
 
-    func sendRoutineMessage(_ workspace: String, text: String, quote: Int? = nil, quoteText: String? = nil) async throws {
+    func sendRoutineMessage(_ workspace: String, text: String, quote: Int? = nil) async throws {
         var payload: [String: Any] = ["author": author, "body": text]
         if let quote {
             payload["quote"] = quote
-        } else if let quoteText = quoteText?.trimmingCharacters(in: .whitespacesAndNewlines), !quoteText.isEmpty {
-            payload["quote_text"] = quoteText
         }
         let identity = "\(cache?.lastPathComponent ?? "demo")\u{0}\(author)\u{0}\(workspace)"
         let name = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -283,7 +274,6 @@ final class WorkspaceStore {
            let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            saved["body"] as? String == text,
            saved["quote"] as? Int == payload["quote"] as? Int,
-           saved["quote_text"] as? String == payload["quote_text"] as? String,
            let key = saved["client_message_id"] as? String, !key.isEmpty {
             payload = saved
         } else {
@@ -864,35 +854,6 @@ final class WorkspaceStore {
         }
     }
 
-    func knowledgeNote(_ workspace: String, _ id: String) -> KnowledgeConcept? {
-        knowledgeNotes["\(workspace)/\(id)"]
-    }
-
-    func loadKnowledgeNote(_ workspace: String, _ id: String) async {
-        // FEN-916: only the agenda is read; other notes are for agents.
-        guard id == "AGENDA", hasBackend || knowledgeReader != nil else { return }
-        let key = "\(workspace)/\(id)"
-        let generation = agendaGeneration[workspace, default: 0]
-        guard !knowledgeNoteLoading.contains(key) else { return }
-        knowledgeNoteLoading.insert(key)
-        knowledgeNoteFailed.remove(key)
-        defer { knowledgeNoteLoading.remove(key) }
-        do {
-            let note: KnowledgeConcept = try await readKnowledge("/v1/workspaces/\(workspace)/agenda")
-            if agendaArchiving.contains(workspace) || agendaGeneration[workspace, default: 0] != generation { return }
-            knowledgeNotes[key] = note
-        } catch {
-            knowledgeNoteFailed.insert(key)
-        }
-    }
-
-    private func readKnowledge<T: Decodable>(_ path: String) async throws -> T {
-        if let knowledgeReader {
-            return try JSONDecoder().decode(T.self, from: try await knowledgeReader(path))
-        }
-        return try await get(path, as: T.self)
-    }
-
     static func person(in list: [BoardRequest]) -> String {
         var counts: [String: Int] = [:]
         for r in list { if let a = r.author, !a.isEmpty { counts[a, default: 0] += 1 } }
@@ -1384,14 +1345,6 @@ extension WorkspaceStore {
             request(115, "Open session in a modal", "resolved", agent: "claude", minutes: 600, latest: "Session opens in a modal over the thread."),
         ]
         store.requests["errand"] = []
-        store.knowledgeNotes["fennec/AGENDA"] = KnowledgeConcept(
-            id: "AGENDA", type: "Agenda", title: "AGENDA.md", fixed: true,
-            sections: [
-                AgendaSection(title: "Goals", role: "goal", body: "1. Trust agents to finish the work without manual rescues.\n2. Keep mobile recovery and review fast."),
-                AgendaSection(title: "Working", role: "working", body: "- [ ] Recover interrupted work\n  - [ ] Retry stalled dispatch (THI-121)"),
-                AgendaSection(title: "Next", role: "next", body: "- [ ] Shorten the review loop\n- [ ] Tune recovery under load"),
-            ]
-        )
         store.me = "you"
         store.loaded = true
         store.lastSync = .now

@@ -17,7 +17,7 @@ func TestMainCacheHitAndShallowCloneIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PostMainWithClientID(p.ID, "you", "hello", false, nil, 0, "", "cid-1"); err != nil {
+	if _, err := s.PostMainWithClientID(p.ID, "you", "hello", false, nil, 0, "cid-1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.NoteMainEvents(p.ID); err != nil {

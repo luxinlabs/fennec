@@ -46,7 +46,7 @@ final class IOSPerformanceBenchmarkTests: XCTestCase {
         metrics["ios.scroll_worst_frame_ms"] = [scrollResult.worstMs]
         metrics["ios.scroll_hitch_ratio_pct"] = [scrollResult.hitchRatioPct]
 
-        metrics["ios.open_roadmap_ms"] = try await measureOpenRoadmap(board: board, iterations: 7)
+        // open_roadmap_ms removed with Roadmap feature (FEN-1378).
         metrics["ios.open_settings_ms"] = try await measureOpenSettings(board: board, iterations: 7)
         metrics["ios.form_submit_ms"] = try await measureFormSubmit(board: board, iterations: 7)
         metrics["ios.foreground_refresh_ms"] = try await measureForegroundRefresh(board: board, iterations: 7)
@@ -337,32 +337,6 @@ final class IOSPerformanceBenchmarkTests: XCTestCase {
             if let found = findScrollView(in: sub) { return found }
         }
         return nil
-    }
-
-    private func measureOpenRoadmap(board: PerfFixtureBoard, iterations: Int) async throws -> [Double] {
-        board.networkProfile = .normal
-        board.endpointDelaysMs = [:]
-        let store = makeStore(board: board)
-        await store.refresh()
-
-        var samples: [Double] = []
-        for i in 0..<(iterations + 1) {
-            store.knowledgeNotes.removeValue(forKey: "\(board.primaryWorkspace)/AGENDA")
-            let start = CACurrentMediaTime()
-            let controller = mount(
-                NavigationStack {
-                    AgendaView(workspaceID: board.primaryWorkspace)
-                }
-                .environment(store)
-            )
-            await store.loadKnowledgeNote(board.primaryWorkspace, "AGENDA")
-            controller.view.setNeedsLayout()
-            controller.view.layoutIfNeeded()
-            await waitNextFrame()
-            let elapsedMs = (CACurrentMediaTime() - start) * 1000.0
-            if i > 0 { samples.append(elapsedMs) }
-        }
-        return samples
     }
 
     private func measureOpenSettings(board: PerfFixtureBoard, iterations: Int) async throws -> [Double] {

@@ -9,13 +9,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 )
 
 // A Concept is one OKF knowledge file: YAML front matter, then markdown.
 // See https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md
-// Agents write and maintain them; since FEN-916 no client shows them, apart
-// from the agenda (AGENDA.md) on the Agenda tab.
+// Agents write and maintain them; no client shows them.
 type Concept struct {
 	// Path inside the bundle without ".md", such as "runbooks/attach-eof".
 	ID          string   `json:"id"`
@@ -37,10 +35,6 @@ type Concept struct {
 	// Changes are the newest logged edits of this document, newest first
 	// (FEN-449: the owner agent's edits, each with its reason).
 	Changes []KnowledgeChange `json:"changes,omitempty"`
-	// LineTimes is when each item line last changed, keyed by its words
-	// (agendaLineKey), on the agenda's read only (FEN-492).
-	LineTimes map[string]time.Time `json:"line_times,omitempty"`
-	Sections  []AgendaSection      `json:"sections,omitempty"`
 }
 
 // conceptChanges is how many logged edits a listed concept carries.

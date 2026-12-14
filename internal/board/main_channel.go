@@ -364,22 +364,15 @@ func (s Store) PostMainWith(project, author, body string, agent bool, images []A
 // (FEN-366; 0 quotes nothing). The quoted message must be in the channel
 // and must not be a quiet wake-up.
 func (s Store) PostMainQuoting(project, author, body string, agent bool, images []Attachment, quote int) (MainMessage, error) {
-	return s.PostMainQuotingText(project, author, body, agent, images, quote, "")
+	return s.PostMainWithClientID(project, author, body, agent, images, quote, "")
 }
 
-// PostMainQuotingText is PostMainQuoting that also accepts free-form quoted
-// text (quote == 0 && quoteText != "", e.g. quoting a Roadmap item, FEN-728).
-func (s Store) PostMainQuotingText(project, author, body string, agent bool, images []Attachment, quote int, quoteText string) (MainMessage, error) {
-	return s.PostMainWithClientID(project, author, body, agent, images, quote, quoteText, "")
-}
-
-func (s Store) PostMainWithClientID(project, author, body string, agent bool, images []Attachment, quote int, quoteText, clientID string) (MainMessage, error) {
+func (s Store) PostMainWithClientID(project, author, body string, agent bool, images []Attachment, quote int, clientID string) (MainMessage, error) {
 	if len(clientID) > 128 || !utf8.ValidString(clientID) {
 		return MainMessage{}, ErrInvalid
 	}
 	body = strings.TrimSpace(body)
 	author = strings.TrimSpace(author)
-	quoteText = strings.TrimSpace(quoteText)
 	if err := checkMainProject(project); err != nil {
 		return MainMessage{}, err
 	}
@@ -415,7 +408,7 @@ func (s Store) PostMainWithClientID(project, author, body string, agent bool, im
 				return ErrNotFound
 			}
 		}
-		if (body == "" && len(images) == 0) || len(body) > MainMaxBody || !utf8.ValidString(body) || len(author) > 80 || !utf8.ValidString(quoteText) {
+		if (body == "" && len(images) == 0) || len(body) > MainMaxBody || !utf8.ValidString(body) || len(author) > 80 {
 			return ErrInvalid
 		}
 		var attachments []Attachment
@@ -435,8 +428,6 @@ func (s Store) PostMainWithClientID(project, author, body string, agent bool, im
 				return ErrInvalid
 			}
 			m.Quote = quoteOf(c.Messages[i])
-		} else if quoteText != "" {
-			m.Quote = &MainQuote{Body: quoteBody(quoteText)}
 		}
 		c.Next++
 		c.Messages = append(c.Messages, m)

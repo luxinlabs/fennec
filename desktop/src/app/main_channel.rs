@@ -2496,6 +2496,9 @@ mod startup_flash_tests;
 pub(super) mod thumbs;
 
 pub(super) fn agenda_event(message: &board::MainMessage) -> bool {
+    if message.proposal.as_ref().is_some_and(|p| p.action == "agenda") {
+        return true;
+    }
     message.system && (message.author == "agenda" || (message.author == "system" && message.body == "Agenda updated"
         && message.event.as_ref().is_some_and(|event| event.number == 0 && event.title.is_empty() && event.status.is_empty()
             && event.r#ref.is_empty() && (event.state.is_empty() || event.state == "agenda_updated"))))

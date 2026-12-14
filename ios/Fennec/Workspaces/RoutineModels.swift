@@ -408,6 +408,7 @@ struct RoutineMessage: Decodable, Identifiable {
     }
 
     var isAgendaUpdate: Bool {
+        if proposal?.action == "agenda" { return true }
         guard system == true else { return false }
         if author == "agenda" { return true }
         guard author == "system", body == "Agenda updated", let event else { return false }

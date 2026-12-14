@@ -100,8 +100,6 @@ func TestBoardOperationBudgets(t *testing.T) {
 		got["mark done"] = append(got["mark done"], took)
 		_, took = serve("GET", base+"/ingestions?include_retired=1", "")
 		got["routines read"] = append(got["routines read"], took)
-		_, took = serve("GET", base+"/agenda", "")
-		got["roadmap read"] = append(got["roadmap read"], took)
 	}
 	// Median and worst budgets: a few times what a CI runner takes, far
 	// under what a person notices. A slower board fails here first.
@@ -115,7 +113,6 @@ func TestBoardOperationBudgets(t *testing.T) {
 		"thread detail":         {60 * time.Millisecond, 120 * time.Millisecond}, // CI runner median 20-32 ms (FEN-660)
 		"mark done":             {60 * time.Millisecond, 200 * time.Millisecond},
 		"routines read":         {30 * time.Millisecond, 120 * time.Millisecond},
-		"roadmap read":          {30 * time.Millisecond, 120 * time.Millisecond},
 	}
 	names := make([]string, 0, len(got))
 	for name := range got {

@@ -17,21 +17,13 @@ func withoutAgendaEvents(messages []MainMessage) []MainMessage {
 			(message.Wake.Kind == "agenda" && strings.Contains(message.Body, "## Weekly agenda card"))) {
 			continue
 		}
-		if !agendaEvent(message) {
-			if proposal := message.Proposal; proposal != nil && (proposal.Action == ProposeAgenda || proposal.Agenda != nil) {
-				if strings.TrimSpace(message.Body) == "" && proposal.Agenda != nil {
-					message.Body = strings.Join(append(append(append([]string{}, proposal.Agenda.Direction...), proposal.Agenda.Done...), proposal.Agenda.Plan...), "\n")
-				}
-				if title := strings.TrimSpace(proposal.Watcher.Title); title != "" {
-					message.Body = "**" + title + "**\n\n" + message.Body
-				}
-				if strings.TrimSpace(message.Body) == "" {
-					message.Body = "Roadmap"
-				}
-				message.Proposal = nil
-			}
-			visible = append(visible, message)
+		if agendaEvent(message) {
+			continue
 		}
+		if proposal := message.Proposal; proposal != nil && (proposal.Action == ProposeAgenda || proposal.Agenda != nil) {
+			continue
+		}
+		visible = append(visible, message)
 	}
 	return visible
 }

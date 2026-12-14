@@ -84,32 +84,19 @@ func TestMainQuoteHTTPAndPrompt(t *testing.T) {
 	}
 }
 
-func TestMainQuoteTextHTTPAndPrompt(t *testing.T) {
+func TestMainIgnoresLegacyQuoteTextField(t *testing.T) {
 	s := testStore(t)
 	p, err := s.CreateProject(Project{Name: "Nebula Run", Key: "NR", Color: "#6b7cff"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	post := httptest.NewRequest("POST", "/v1/projects/"+p.ID+"/main/messages",
-		strings.NewReader(`{"author":"jordanlee","body":"Let's prioritize this","quote_text":"Ship Apple Sign-In in production"}`))
+		strings.NewReader(`{"author":"jordanlee","body":"Let's prioritize this","quote_text":"Old Roadmap item"}`))
 	post.Host = "board.fennec"
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, post)
 	var m MainMessage
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &m) != nil || m.Quote == nil || m.Quote.ID != 0 || m.Quote.Body != "Ship Apple Sign-In in production" {
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &m) != nil || m.Quote != nil {
 		t.Fatalf("post: %d %s", w.Code, w.Body)
-	}
-	var b strings.Builder
-	FormatMainMessage(&b, m, "jordanlee #1", time.UTC)
-	want := "jordanlee #1:\n(Quoting Roadmap item:)\n> Ship Apple Sign-In in production\nLet's prioritize this\n"
-	if !strings.Contains(b.String(), want) {
-		t.Fatalf("formatted:\n%s\nwant:\n%s", b.String(), want)
-	}
-	long, err := s.PostMainQuotingText(p.ID, "jordanlee", "trimmed", false, nil, 0, strings.Repeat("a", MainQuoteRunes+20))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len([]rune(long.Quote.Body)); n != MainQuoteRunes+1 || !strings.HasSuffix(long.Quote.Body, "…") {
-		t.Fatalf("quote_text kept %d runes", n)
 	}
 }

@@ -52,7 +52,7 @@ func main() {
 	responses := map[string]json.RawMessage{}
 	paths := []string{"/v1/projects", "/v1/agents", "/v1/usage"}
 	base := "/v1/projects/" + project.ID
-	for _, suffix := range []string{"", "/agenda", "/ingestions", "/requests", "/requests/index", "/main/head", "/main/last/30", "/main/bare/last/30"} {
+	for _, suffix := range []string{"", "/ingestions", "/requests", "/requests/index", "/main/head", "/main/last/30", "/main/bare/last/30"} {
 		paths = append(paths, base+suffix)
 	}
 	for _, path := range paths {

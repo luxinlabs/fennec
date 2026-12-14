@@ -1,17 +1,12 @@
 import SwiftUI
 
 struct ChannelReplyQuote: Equatable {
-    var messageID: Int?
+    var messageID: Int
     var body: String
 
     init(message: RoutineMessage) {
         self.messageID = message.id
         self.body = FormResponseText.readable(message.body ?? "")
-    }
-
-    init(text: String) {
-        self.messageID = nil
-        self.body = text
     }
 }
 
@@ -66,7 +61,7 @@ struct RoutineChannelView: View {
                                 MessageFormView(workspaceID: workspaceID, messageID: message.id, form: form, refresh: { await load() }, returnFocus: { composerFocused = true }, screenEnded: endedScreen)
                             }
                             if let proposal = message.proposal, proposal.isRoutine || proposal.isDecision {
-                                if proposal.action != "agenda" { proposalActions(message.id, proposal) }
+                                proposalActions(message.id, proposal)
                             }
                             if let ended = endedScreen, message.form == nil || ["pending", "closed"].contains(message.form?.state) {
                                 HStack {
@@ -320,8 +315,7 @@ struct RoutineChannelView: View {
             try await workspaceStore.sendRoutineMessage(
                 workspaceID,
                 text: text,
-                quote: replying?.messageID,
-                quoteText: replying?.messageID == nil ? replying?.body : nil
+                quote: replying?.messageID
             )
             draft = ""
             replying = nil

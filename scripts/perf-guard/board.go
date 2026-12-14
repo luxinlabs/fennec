@@ -22,7 +22,7 @@ import (
 // boardBench times the cloud board's own server-side processing on a copy of
 // the real board (never the live one: it posts and toggles a probe thread):
 // project list, channel paging, thread list & detail, send + long-poll wake,
-// Mark done status transition, routines, and roadmap reads.
+// Mark done status transition, and routines reads.
 func boardBench(args []string) error {
 	fs := flag.NewFlagSet("board", flag.ExitOnError)
 	home := fs.String("home", "", "home holding a COPY of .fen/board (posts are written to it)")
@@ -138,9 +138,6 @@ func boardBench(args []string) error {
 		if code, _, ms := serve("GET", base+"/ingestions?include_retired=1&view=summary", ""); code == http.StatusOK {
 			samples["board.routines_ms"] = append(samples["board.routines_ms"], ms)
 		}
-		if code, _, ms := serve("GET", base+"/agenda", ""); code == http.StatusOK {
-			samples["board.roadmap_ms"] = append(samples["board.roadmap_ms"], ms)
-		}
 	}
 	payloads := map[string]map[string]int{}
 	for _, view := range []string{"legacy", "summary"} {
@@ -182,7 +179,7 @@ func boardBench(args []string) error {
 //   - Per-operation Mac → cloud end-to-end reads and safe write probes:
 //     project list, channel first/older page, thread list (the project's first
 //     index page, as the Desktop reads it) & detail, routines,
-//     roadmap, send (404 probe), and Mark done (404 probe).
+//     send (404 probe), and Mark done (404 probe).
 func macProbe(args []string) error {
 	fs := flag.NewFlagSet("mac", flag.ExitOnError)
 	alias := fs.String("ssh", "", "ssh alias of the Mac")
@@ -258,7 +255,6 @@ for my $i (1..%d) {
   my ($tls, $tlt1, $tlt2) = call("board.call", "GET", "/v1/projects/$project/requests/index");
   my ($tds, $tdt1, $tdt2) = $thread > 0 ? call("board.call", "GET", "/v1/projects/$project/requests/$thread") : ("skip", 0, 0);
   my ($rts, $rtt1, $rtt2, $rtbody) = call("board.call", "GET", "/v1/projects/$project/ingestions$routines_query");
-  my ($rms, $rmt1, $rmt2) = call("board.call", "GET", "/v1/projects/$project/agenda");
   my ($ss, $st1, $st2) = call("board.local.call", "POST", "/v1/projects/perf-guard-probe-000000/main/messages", '{"author":"perf-guard","body":"probe"}');
   my ($ms, $mt1, $mt2) = call("board.call", "PATCH", "/v1/projects/perf-guard-probe-000000/requests/1", '{"status":"resolved"}');
   printf "local %%s %%.3f\n", $ls, $lt2;
@@ -273,7 +269,6 @@ for my $i (1..%d) {
   printf "routines %%s %%.3f\n", $rts, $rtt2;
   printf "routines_bytes %%s %%d\n", $rts, length($rtbody);
   printf "routines_scripts %%s %%d\n", $rts, ($rtbody =~ /"script"\s*:/ ? 1 : 0);
-  printf "roadmap %%s %%.3f\n", $rms, $rmt2;
   printf "send %%s %%.3f\n", $ss, $st2;
   printf "mark_done %%s %%.3f\n", $ms, $mt2;
   sleep 0.3;
@@ -304,7 +299,6 @@ for my $i (1..%d) {
 		"threads":       {"mac.thread_list_ms", "ok"},
 		"thread_detail": {"mac.thread_detail_ms", "ok"},
 		"routines":      {"mac.routines_ms", "ok"},
-		"roadmap":       {"mac.roadmap_ms", "ok"},
 		// Probe project does not exist: not_found proves the cloud board answered.
 		"send":      {"mac.send_round_trip_ms", "not_found"},
 		"mark_done": {"mac.mark_done_round_trip_ms", "not_found"},

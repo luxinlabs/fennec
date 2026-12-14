@@ -1156,9 +1156,6 @@ pub struct WatcherProposal {
     /// FEN-451: a proposed thread (action "request"): its title, the
     /// evidence it comes from, and the thread filed once approved.
     pub demand: Option<DemandIdea>,
-    /// FEN-471: an agenda card (action "agenda"): what moved and what is
-    /// planned; the person approves it or answers it in a few words.
-    pub agenda: Option<AgendaWeek>,
     /// FEN-545: a decision about a thread (action "decision"): Approve
     /// sends the owner agent's prepared answer to it.
     pub decision: Option<Decision>,
@@ -1180,21 +1177,6 @@ impl Decision {
     pub fn is_action(&self) -> bool {
         self.kind == "action"
     }
-}
-
-/// FEN-471: an agenda card: the week's (kind "week") or one aligning the
-/// priorities when progress calls for it (kind "align"). The message body
-/// is its Markdown.
-#[derive(Clone, Debug, Default, Deserialize, serde::Serialize, PartialEq)]
-#[serde(default)]
-pub struct AgendaWeek {
-    pub kind: String,
-    /// FEN-475: "metrics" on an alignment card asking what the project is
-    /// measured by.
-    pub topic: String,
-    pub week: String,
-    pub done: Vec<String>,
-    pub plan: Vec<String>,
 }
 
 /// FEN-451: what a proposal card for a new thread carries; the message

@@ -58,7 +58,7 @@ impl FennecWindow {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        if matches!(p.action.as_str(), "agenda" | "logic") { return vec![]; }
+        if p.action == "logic" { return vec![]; }
         if p.action == "create" && matches!(p.state.as_str(), "started" | "stopped") {
             if p.state != "stopped" {
                 return vec![];
@@ -382,16 +382,7 @@ mod tests {
         assert_eq!(proposal_title_in(&custom, "en-US"), "Keep CI green");
         assert_eq!(proposal_title_in(&custom, "zh-CN"), "Keep CI green");
 
-        // Roadmap alignment cards and demand request cards keep their own titles.
-        let agenda_card = crate::board::WatcherProposal {
-            action: "agenda".into(),
-            state: "pending".into(),
-            watcher: crate::board::Watcher { name: "agenda".into(), title: "Next: fast startup".into(), ..Default::default() },
-            ..Default::default()
-        };
-        assert_eq!(proposal_title_in(&agenda_card, "en-US"), "Next: fast startup");
-        assert_eq!(proposal_title_in(&agenda_card, "zh-CN"), "Next: fast startup");
-
+        // Demand request cards keep their own titles.
         let demand_card = crate::board::WatcherProposal {
             action: "request".into(),
             state: "pending".into(),

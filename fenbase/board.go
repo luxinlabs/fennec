@@ -134,7 +134,7 @@ func (server *Server) boardOperation(connection *peer, workspace Workspace, mess
 	if err := server.validatePreviews(connection, workspace, input.Form.Previews); err != nil {
 		return nil, err
 	}
-	if strings.HasPrefix(message.Type, "board.knowledge.") || strings.HasPrefix(message.Type, "board.monitor.") || message.Type == "board.agenda" {
+	if strings.HasPrefix(message.Type, "board.knowledge.") || strings.HasPrefix(message.Type, "board.monitor.") {
 		return server.boardOperations(connection, workspace, store, project, message)
 	}
 	switch message.Type {
@@ -192,7 +192,7 @@ func (server *Server) boardOperation(connection *peer, workspace Workspace, mess
 		if err != nil {
 			return nil, err
 		}
-		return store.PostMainWithClientID(project, connection.user.Name, input.Body, false, attachments, 0, "", input.Key)
+		return store.PostMainWithClientID(project, connection.user.Name, input.Body, false, attachments, 0, input.Key)
 	case "board.form.post":
 		if err := boardFormAllowed(input.Form); err != nil {
 			return nil, err

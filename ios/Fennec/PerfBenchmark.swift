@@ -39,7 +39,7 @@ struct PerfNetworkProfile: Sendable, Equatable {
 /// Real-account-scale in-memory board backend for iOS UI and network benchmarks.
 /// Loads either a real-board JSON snapshot (same format as `perf-guard fixture`)
 /// or generates a deterministic account-scale dataset (20 workspaces, 300 threads,
-/// 500 channel messages, full Roadmap/Agenda, inline form).
+/// 500 channel messages, inline form).
 @MainActor
 final class PerfFixtureBoard {
     let primaryWorkspace: String
@@ -189,14 +189,6 @@ final class PerfFixtureBoard {
         store.boardCaller = { [weak self] method, path, body in
             guard let self else { throw WorkspaceError.demo }
             return try await self.handle(method: method, path: path, body: body)
-        }
-        store.knowledgeReader = { [weak self] path in
-            guard let self else { throw WorkspaceError.demo }
-            return try await self.handle(method: "GET", path: path, body: nil)
-        }
-        store.agendaWriter = { [weak self] path in
-            guard let self else { throw WorkspaceError.demo }
-            return try await self.handle(method: "POST", path: path, body: [:])
         }
     }
 
@@ -410,13 +402,6 @@ final class PerfFixtureBoard {
             if path.hasSuffix("/continue") || path.hasSuffix("/actions") || path.hasSuffix("/links") {
                 return Data("{\"ok\":true}".utf8)
             }
-            if path.hasSuffix("/agenda/archive") {
-                if let workspace = extractWorkspaceID(from: path),
-                   let data = responseData(for: "/v1/projects/\(workspace)/agenda") {
-                    return data
-                }
-                return Data("{\"id\":\"AGENDA\",\"title\":\"Roadmap\",\"body\":\"\"}".utf8)
-            }
             return Data("{\"ok\":true}".utf8)
         }
 
@@ -527,7 +512,7 @@ final class PerfFixtureBoard {
 
     /// Generates a deterministic fixture matching a real heavy Fennec account:
     /// 20 workspaces, 300 threads in the primary workspace, 120 in the secondary,
-    /// 500 rich markdown channel messages, Roadmap/Agenda, routines, and an inline form.
+    /// 500 rich markdown channel messages, routines, and an inline form.
     static func makeRealisticAccountFixture(
         workspaces workspaceCount: Int = 20,
         threads primaryThreads: Int = 300,
@@ -651,18 +636,6 @@ final class PerfFixtureBoard {
             channelMsgs.append(msg)
         }
 
-        let agenda: [String: Any] = [
-            "id": "AGENDA",
-            "title": "Roadmap",
-            "body": "## Goals\n- Keep Fennec iOS fast and responsive.\n\n## Priorities\n- [ ] Full iOS performance benchmark coverage (FEN-649)\n- [ ] Keep cold launch and channel scroll smooth\n\n## Working\n- [ ] Nightly performance guard on Jarvis Simulator (FEN-649)\n",
-            "sections": [
-                ["title": "Goals", "canonical_role": "goals", "body": "- Keep Fennec iOS fast and responsive across UI and network operations."],
-                ["title": "Priorities", "canonical_role": "priorities", "body": "- [ ] Full iOS performance benchmark coverage (FEN-649)\n- [ ] Keep channel scroll frames under 16.7 ms"],
-                ["title": "Working", "canonical_role": "working", "body": "- [ ] Nightly performance guard on Jarvis Simulator (FEN-649)\n- [ ] Track regressions over two consecutive runs"],
-                ["title": "Shipped", "canonical_role": "shipped", "body": "- [x] Desktop interaction benchmark (FEN-518)\n- [x] Nightly board and desktop guard (FEN-600)"],
-            ],
-        ]
-
         let routines: [String: Any] = [
             "ingestions": [[
                 "name": "ios-perf-watch",
@@ -691,8 +664,6 @@ final class PerfFixtureBoard {
         for (n, detail) in secondaryDetails {
             put("/v1/projects/\(secondary)/requests/\(n)", detail)
         }
-        put("/v1/projects/\(primary)/agenda", agenda)
-        put("/v1/projects/\(secondary)/agenda", agenda)
         put("/v1/projects/\(primary)/ingestions?include_retired=1", routines)
         put("/v1/projects/\(primary)/ingestions?include_retired=1&view=summary", routines)
         put("/v1/projects/\(primary)/ingestions", routines)

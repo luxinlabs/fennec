@@ -113,8 +113,8 @@ fn every_channel_card_uses_the_message_menu(cx: &mut TestAppContext) {
         serde_json::json!({"agent": true, "computer": {"id": "test", "state": "active"}}),
         serde_json::json!({"agent": true, "computer": {"id": "test", "state": "done"}}),
         serde_json::json!({"system": true, "event": {"number": 1, "title": "Event", "status": "review"}}),
-        serde_json::json!({"agent": true, "proposal": {"kind": "watcher", "state": "pending"}}),
-        serde_json::json!({"agent": true, "proposal": {"kind": "agenda", "state": "pending"}}),
+        serde_json::json!({"agent": true, "proposal": {"action": "create", "state": "pending"}}),
+        serde_json::json!({"agent": true, "proposal": {"action": "request", "state": "pending"}}),
         serde_json::json!({"agent": true, "reviews": [1]}),
     ];
     for mut value in cases {

@@ -5,7 +5,6 @@ enum WorkspaceRoute: Hashable {
     case settings(String)
     case workers(String)
     case wakeups(String)
-    case agenda(String)
     case usages
     case chat(String)
     /// The blank page of a new request for an agent (FEN-110).
@@ -24,7 +23,6 @@ struct WorkspaceDestinations: ViewModifier {
             case .settings(let workspace): WorkspaceSettingsView(workspaceID: workspace, path: $path)
             case .workers(let workspace): WorkspaceWorkersView(workspaceID: workspace)
             case .wakeups(let workspace): WakeupsView(workspaceID: workspace, openThread: { path.append(.thread(workspace, $0)) })
-            case .agenda(let workspace): AgendaView(workspaceID: workspace, openThread: { path.append(.thread(workspace, $0)) })
             case .usages: UsagesView()
             case .chat(let id): ChatView(sessionID: id)
             case let .newRequest(workspace, agent): NewRequestView(workspaceID: workspace, agent: agent, path: $path)

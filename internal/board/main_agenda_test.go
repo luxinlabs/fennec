@@ -2,15 +2,15 @@ package board
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
-func TestHistoricalRoadmapCardsRemainReadableWithoutActions(t *testing.T) {
+func TestHistoricalRoadmapCardsAreHidden(t *testing.T) {
 	store := testStore(t)
 	project, err := store.CreateProject(Project{Name: "Historical cards"})
 	if err != nil {
@@ -24,21 +24,19 @@ func TestHistoricalRoadmapCardsRemainReadableWithoutActions(t *testing.T) {
 					Watcher: Watcher{Title: kind}, Agenda: &AgendaWeek{Kind: kind, Plan: []string{"Historical plan"}}},
 			})
 		}
-		channel.Next = 5
+		channel.Messages = append(channel.Messages, MainMessage{ID: 5, At: store.now(), Author: "person", Body: "Normal message"})
+		channel.Next = 6
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	channel, err := store.Main(project.ID)
-	if err != nil || len(channel.Messages) != 4 || channel.Next != 5 {
+	if err != nil || len(channel.Messages) != 1 || channel.Messages[0].ID != 5 || channel.Next != 6 {
 		t.Fatalf("channel: %+v, %v", channel, err)
 	}
-	for _, message := range channel.Messages {
-		if message.Proposal != nil || !strings.Contains(message.Body, "Historical plan") {
-			t.Fatalf("unreadable or interactive legacy card: %+v", message)
-		}
-		if _, err := store.DecideWatcher(project.ID, message.ID, DecideApprove, "person", ""); err == nil {
+	for id := 1; id <= 4; id++ {
+		if _, err := store.DecideWatcher(project.ID, id, DecideApprove, "person", ""); err == nil {
 			t.Fatal("historical card accepted a decision")
 		}
 	}
@@ -47,8 +45,21 @@ func TestHistoricalRoadmapCardsRemainReadableWithoutActions(t *testing.T) {
 		t.Fatalf("history differs from live channel: %+v, %v", history, err)
 	}
 	stored, err := store.readMain(project.ID)
-	if err != nil || stored.Messages[0].Proposal == nil {
+	if err != nil || len(stored.Messages) != 5 || stored.Messages[0].Proposal == nil {
 		t.Fatalf("read projection changed stored history: %+v, %v", stored, err)
+	}
+}
+
+func TestAgendaEndpointReturnsNotFound(t *testing.T) {
+	store := testStore(t)
+	project, err := store.CreateProject(Project{Name: "No roadmap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	store.Handler().ServeHTTP(recorder, httptest.NewRequest("GET", "http://board.fennec/v1/projects/"+project.ID+"/agenda", nil))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("GET /agenda = %d %s, want 404", recorder.Code, recorder.Body.String())
 	}
 }
 

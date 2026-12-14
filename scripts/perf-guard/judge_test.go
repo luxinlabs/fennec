@@ -28,7 +28,6 @@ func boardOK(post float64) map[string][]float64 {
 		"board.thread_detail_ms": {1, 1, 1},
 		"board.mark_done_ms":     {1, 1, 1},
 		"board.routines_ms":      {1, 1, 1},
-		"board.roadmap_ms":       {1, 1, 1},
 	}
 }
 

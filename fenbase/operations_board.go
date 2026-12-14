@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var operationsBoardMethods = []string{"board.knowledge.list", "board.knowledge.read", "board.knowledge.edit", "board.knowledge.changes", "board.agenda", "board.monitor.list", "board.monitor.propose", "board.monitor.decide", "board.monitor.stop", "board.monitor.ledger", "board.monitor.status"}
+var operationsBoardMethods = []string{"board.knowledge.list", "board.knowledge.read", "board.knowledge.edit", "board.knowledge.changes", "board.monitor.list", "board.monitor.propose", "board.monitor.decide", "board.monitor.stop", "board.monitor.ledger", "board.monitor.status"}
 
 func (server *Server) boardOperations(connection *peer, workspace Workspace, store board.Store, project string, message Message) (any, error) {
 	var input struct {
@@ -43,8 +43,6 @@ func (server *Server) boardOperations(connection *peer, workspace Workspace, sto
 		for index := start; index < end; index++ {
 			items[index].Body = ""
 			items[index].Changes = nil
-			items[index].LineTimes = nil
-			items[index].Sections = nil
 		}
 		return map[string]any{"items": items[start:end], "next": end, "total": len(items)}, nil
 	case "board.knowledge.read":
@@ -56,8 +54,6 @@ func (server *Server) boardOperations(connection *peer, workspace Workspace, sto
 		input.Edit.By = connection.user.Name
 		concept, change, err := store.EditKnowledge(project, input.Edit)
 		return map[string]any{"concept": concept, "change": change}, err
-	case "board.agenda":
-		return store.Agenda(project)
 	case "board.monitor.list":
 		return store.Watchers(project)
 	case "board.monitor.ledger":

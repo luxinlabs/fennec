@@ -49,7 +49,7 @@ func TestPropertyBoardPathAdmitsSummaryReads(t *testing.T) {
 	})
 }
 
-// A local board call on a project's knowledge or agenda endpoints goes to the
+// A local board call on a project's knowledge endpoints goes to the
 // cloud board, and a plain request read stays on the Mac's replica.
 func TestPropertyBoardKnowledgeCallsGoToTheCloud(t *testing.T) {
 	ctx := t.Context()
@@ -68,7 +68,7 @@ func TestPropertyBoardKnowledgeCallsGoToTheCloud(t *testing.T) {
 	proptest.Run(t, 200, func(t *testing.T, r *rand.Rand) {
 		method := proptest.Pick(r, methods...)
 		project := proptest.Word(r, 10)
-		path := "/v1/projects/" + project + "/" + proptest.Pick(r, "knowledge", "agenda")
+		path := "/v1/projects/" + project + "/knowledge"
 		if r.Intn(2) == 0 {
 			path += "/" + proptest.Word(r, 8)
 		}

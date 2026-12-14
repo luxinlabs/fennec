@@ -146,7 +146,7 @@ func TestAgendaFormatRules(t *testing.T) {
 func TestAgendaTemplateLanguage(t *testing.T) {
 	s := testStore(t)
 	en, _ := s.CreateProject(Project{Name: "Tiles"})
-	if c, err := s.Agenda(en.ID); err != nil || !strings.Contains(c.Body, "## Goals\n\n## Working\n\n## Next\n") {
+	if c, _, err := s.KnowledgeDoc(en.ID, AgendaDoc); err != nil || !strings.Contains(c.Body, "## Goals\n\n## Working\n\n## Next\n") {
 		t.Fatalf("%q %v", c.Body, err)
 	}
 	zh, _ := s.CreateProject(Project{Name: "Kiln"})
@@ -154,7 +154,7 @@ func TestAgendaTemplateLanguage(t *testing.T) {
 	if _, err := s.PostMain(zh.ID, "jordanlee", "议程格式太乱了，改成嵌套的 TODO 列表树", false); err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.Agenda(zh.ID)
+	c, _, err := s.KnowledgeDoc(zh.ID, AgendaDoc)
 	if err != nil || !strings.Contains(c.Body, "## 目标\n\n## 进行中\n\n## 接下来\n") {
 		t.Fatalf("%q %v", c.Body, err)
 	}

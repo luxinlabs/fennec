@@ -534,12 +534,6 @@ func (s Store) buildHandler() http.Handler {
 			reply(w, req, err)
 		}
 	})
-	// FEN-470: the project's agenda (AGENDA.md) and its newest edits, for
-	// the Agenda tab beside the channel.
-	mux.HandleFunc("GET /v1/projects/{id}/agenda", func(w http.ResponseWriter, r *http.Request) {
-		c, err := s.Agenda(r.PathValue("id"))
-		reply(w, c, err)
-	})
 	// FEN-291: the main channel, one per project since FEN-298. GET reads
 	// it; /wait/{stamp} answers once it differs from that stamp (or after
 	// 20 s); POST adds the person's message, which wakes the project's owner
@@ -655,8 +649,6 @@ func (s Store) buildHandler() http.Handler {
 			Attachments          []Attachment
 			// FEN-366: the id of the message this one quotes.
 			Quote int
-			// FEN-728: quoted text from outside the channel (e.g. a Roadmap item).
-			QuoteText string `json:"quote_text"`
 		}
 		if decode(w, r, &body) {
 			if key := r.Header.Get("Idempotency-Key"); key != "" {
@@ -674,7 +666,7 @@ func (s Store) buildHandler() http.Handler {
 			if body.TelemetryPreferences != nil {
 				_ = telemetry.SaveCloudPreferences(s.Home, *body.TelemetryPreferences)
 			}
-			m, err := s.PostMainWithClientID(project, body.Author, body.Body, false, body.Attachments, body.Quote, body.QuoteText, body.ClientMessageID)
+			m, err := s.PostMainWithClientID(project, body.Author, body.Body, false, body.Attachments, body.Quote, body.ClientMessageID)
 			reply(w, m, err)
 		}
 	})

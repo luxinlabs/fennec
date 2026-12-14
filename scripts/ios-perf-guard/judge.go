@@ -41,7 +41,6 @@ var budgets = []Budget{
 	{"ios.scroll_p95_frame_ms", "UI", 16.7, 3, "ms", "Scroll long channel: p95 frame time"},
 	{"ios.scroll_worst_frame_ms", "UI", 50, 8, "ms", "Scroll long channel: worst frame time"},
 	{"ios.scroll_hitch_ratio_pct", "UI", 10, 3, "%", "Scroll long channel: hitch frames (>16.7ms)"},
-	{"ios.open_roadmap_ms", "UI", 250, 25, "ms", "Open Roadmap (Agenda)"},
 	{"ios.open_settings_ms", "UI", 200, 20, "ms", "Open Project Settings"},
 	{"ios.form_submit_ms", "UI", 250, 25, "ms", "Inline form submit"},
 	{"ios.foreground_refresh_ms", "UI", 250, 25, "ms", "Foreground return refresh"},

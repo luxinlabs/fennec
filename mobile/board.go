@@ -75,7 +75,7 @@ func boardReadScript(path string) (string, error) {
 }
 
 // Board makes one call to the board on the cloud computer and returns
-// its JSON reply: workspaces, requests, threads, the agenda
+// its JSON reply: workspaces, requests, threads
 // (internal/board http.go has the API). Reads retry over a dropped link; changes never
 // repeat a call whose outcome is unknown.
 //

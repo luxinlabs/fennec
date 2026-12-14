@@ -18,7 +18,7 @@ func TestMainClientIDConcurrentReplay(t *testing.T) {
 	var workers sync.WaitGroup
 	for range attempts {
 		workers.Go(func() {
-			message, err := store.PostMainWithClientID("p1", "person", "hello", false, nil, 0, "", "same-send")
+			message, err := store.PostMainWithClientID("p1", "person", "hello", false, nil, 0, "same-send")
 			results <- message
 			errors <- err
 		})
@@ -47,7 +47,7 @@ func TestMainClientIDConcurrentReplay(t *testing.T) {
 	if pending, err := store.TakeMain("p1"); err != nil || len(pending) != 1 {
 		t.Fatalf("owner received duplicate work: %+v, %v", pending, err)
 	}
-	if _, err := store.PostMainWithClientID("p1", "renamed person", "changed retry body", false, nil, 9999, "", "same-send"); err != nil {
+	if _, err := store.PostMainWithClientID("p1", "renamed person", "changed retry body", false, nil, 9999, "same-send"); err != nil {
 		t.Fatal(err)
 	}
 	channel, err = store.Main("p1")
@@ -58,7 +58,7 @@ func TestMainClientIDConcurrentReplay(t *testing.T) {
 
 func TestMainClientIDSurvivesRestartAndArchive(t *testing.T) {
 	store := testStore(t)
-	first, err := store.PostMainWithClientID("p1", "person", "hello", false, nil, 0, "quoted text", "durable-send")
+	first, err := store.PostMainWithClientID("p1", "person", "hello", false, nil, 0, "durable-send")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestMainClientIDSurvivesRestartAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := Store{Home: store.Home}
-	replay, err := restarted.PostMainWithClientID("p1", "person", "hello", false, []Attachment{{ID: "missing-on-retry"}}, 0, "", "durable-send")
+	replay, err := restarted.PostMainWithClientID("p1", "person", "hello", false, []Attachment{{ID: "missing-on-retry"}}, 0, "durable-send")
 	if err != nil || !reflect.DeepEqual(first, replay) {
 		t.Fatalf("archived replay = %+v, %v; want %+v", replay, err, first)
 	}
@@ -88,7 +88,7 @@ func TestMainClientIDScopeAndLegacy(t *testing.T) {
 		{"p1", "first", 1}, {"p1", "first", 1}, {"p1", "second", 2},
 		{"p1", "", 3}, {"p1", "", 4}, {"p2", "first", 1},
 	} {
-		message, err := store.PostMainWithClientID(send.project, "person", "identical text", false, nil, 0, "", send.key)
+		message, err := store.PostMainWithClientID(send.project, "person", "identical text", false, nil, 0, send.key)
 		if err != nil || message.ID != send.wantID || message.ClientMessageID != send.key {
 			t.Fatalf("send %+v: %+v, %v", send, message, err)
 		}
