@@ -331,7 +331,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 		return nil, err
 	}
 	clock.mark("start_ssh_config")
-	sandbox := sandboxProfile{Command: command, Directory: work, ReadOnly: readOnly, Writable: []string{home, work}, Environment: environment, NetworkAllow: network, Sidecar: sidecar, SidecarReady: "127.0.0.1:29999"}
+	sandbox := sandboxProfile{DiagnosticLog: filepath.Join(filepath.Dir(home), "diagnostics.log"), Command: command, Directory: work, ReadOnly: readOnly, Writable: []string{home, work}, Environment: environment, NetworkAllow: network, Sidecar: sidecar, SidecarReady: "127.0.0.1:29999"}
 	centralShell(&sandbox, home, agentSocket)
 	if interactive {
 		return server.startTerminalHost(connection, session, service, prepared, provenance, config, sandbox, token, mcpURL, stopAgent)

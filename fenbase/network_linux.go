@@ -82,7 +82,7 @@ func startNetworkProxy(profile *sandboxProfile) error {
 // proxy process to come up (FEN-1395): a connection made before then waits
 // in the listener's queue. A proxy that fails to start leaves the agent
 // without any network, as before.
-func launchNetworkProxy(profile *sandboxProfile) error {
+func launchNetworkProxy(profile *sandboxProfile, diagnostics *os.File) error {
 	control := os.NewFile(4, "network-broker")
 	defer control.Close()
 	files := []*os.File{control}
@@ -121,7 +121,7 @@ func launchNetworkProxy(profile *sandboxProfile) error {
 	encodedRoutes, _ := json.Marshal(routes)
 	encodedForwards, _ := json.Marshal(forwards)
 	command.Env = []string{"GODEBUG=asyncpreemptoff=1", "FENBASE_NETWORK_ROUTES=" + string(encodedRoutes), "FENBASE_NETWORK_FORWARDS=" + string(encodedForwards)}
-	command.Stderr = os.Stderr
+	command.Stderr = diagnostics
 	if err = command.Start(); err != nil {
 		return err
 	}
@@ -230,6 +230,7 @@ func NetworkProxyMain() bool {
 					defer client.Close()
 					upstream, err := dial(destination)
 					if err != nil {
+						fmt.Fprintf(os.Stderr, "network forward: destination=%q error=%q\n", destination, err)
 						return
 					}
 					defer upstream.Close()
@@ -249,8 +250,12 @@ func NetworkProxyMain() bool {
 		}
 		upstream, err := dial(destination)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "network proxy: %s: %v\n", destination, err)
-			http.Error(writer, "model destination denied or unavailable", http.StatusBadGateway)
+			fmt.Fprintf(os.Stderr, "network proxy: destination=%q error=%q\n", destination, err)
+			if err.Error() == "destination denied" {
+				http.Error(writer, "Connection blocked by Fenbase policy; ask the server administrator to check the session diagnostics.log and network_allow.", http.StatusForbidden)
+			} else {
+				http.Error(writer, "Connection unavailable; retry or ask the server administrator to check the session diagnostics.log.", http.StatusBadGateway)
+			}
 			return
 		}
 		defer upstream.Close()

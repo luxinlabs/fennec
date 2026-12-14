@@ -25,6 +25,7 @@ type sandboxProfile struct {
 	Environment     []string
 	NetworkAllow    []string
 	ProxyExecutable string
+	DiagnosticLog   string
 	Sidecar         []string
 	SidecarReady    string
 	// Shell (FEN-1235): Binds mounts host paths read-only at other sandbox
@@ -267,6 +268,11 @@ func SandboxMain() bool {
 		return false
 	}
 	runtime.LockOSThread()
+	var diagnostics *os.File
+	if os.Args[1] == "_sandbox" {
+		diagnostics = os.NewFile(5, "background-diagnostics")
+		defer diagnostics.Close()
+	}
 	file := os.NewFile(3, "sandbox-profile")
 	var profile sandboxProfile
 	err := json.NewDecoder(file).Decode(&profile)
@@ -281,10 +287,10 @@ func SandboxMain() bool {
 		err = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 	}
 	if err == nil && os.Args[1] == "_sandbox" {
-		err = launchNetworkProxy(&profile)
+		err = launchNetworkProxy(&profile, diagnostics)
 	}
 	if err == nil && len(profile.Sidecar) > 0 && os.Args[1] == "_sandbox" {
-		err = launchSidecar(profile)
+		err = launchSidecar(profile, diagnostics)
 	}
 	if err == nil {
 		err = landlock(profile)
@@ -296,6 +302,9 @@ func SandboxMain() bool {
 		err = executionFilter()
 	}
 	if err == nil {
+		if diagnostics != nil {
+			diagnostics.Close() // Do not pass the background writer to the agent.
+		}
 		err = syscall.Exec(profile.Command[0], profile.Command, profile.Environment)
 	}
 	fmt.Fprintln(os.Stderr, "sandbox:", err)
@@ -329,15 +338,31 @@ func sandboxCommand(profile sandboxProfile) (*exec.Cmd, func(), error) {
 		os.RemoveAll(root)
 		return nil, nil, err
 	}
+	// Open outside the sandbox; only background helpers inherit this writer.
+	// Startup failures still return to the caller before the TUI starts.
+	logPath := profile.DiagnosticLog
+	if logPath == "" {
+		logPath = filepath.Join(root, "diagnostics.log")
+	}
+	diagnostics, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		reader.Close()
+		writer.Close()
+		unix.Close(networkPair[0])
+		unix.Close(networkPair[1])
+		os.RemoveAll(root)
+		return nil, nil, fmt.Errorf("open session diagnostics: %w", err)
+	}
 	networkChild := os.NewFile(uintptr(networkPair[1]), "network-control")
 	command := exec.Command(executable, "_sandbox")
-	command.ExtraFiles = []*os.File{reader, networkChild}
+	command.ExtraFiles = []*os.File{reader, networkChild, diagnostics}
 	command.Env = []string{"GODEBUG=asyncpreemptoff=1", startCollected}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL, Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET, UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}, GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}, GidMappingsEnableSetgroups: false}
 	cleanup := func() {
 		reader.Close()
 		writer.Close()
 		networkChild.Close()
+		diagnostics.Close()
 		unix.Shutdown(networkPair[0], unix.SHUT_RDWR)
 		os.RemoveAll(root)
 	}
@@ -346,7 +371,7 @@ func sandboxCommand(profile sandboxProfile) (*exec.Cmd, func(), error) {
 	return command, cleanup, nil
 }
 
-func launchSidecar(profile sandboxProfile) error {
+func launchSidecar(profile sandboxProfile, diagnostics *os.File) error {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return err
@@ -356,7 +381,7 @@ func launchSidecar(profile sandboxProfile) error {
 	command := exec.Command(profile.ProxyExecutable, "_sidecar")
 	command.ExtraFiles = []*os.File{reader}
 	command.Env = []string{"GODEBUG=asyncpreemptoff=1", startCollected}
-	command.Stderr = os.Stderr
+	command.Stderr = diagnostics
 	profile.Command = profile.Sidecar
 	profile.Sidecar = nil
 	if err = command.Start(); err != nil {

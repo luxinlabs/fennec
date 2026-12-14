@@ -40,7 +40,18 @@ var multiProviderNetwork = []string{
 var installedLaunches = map[string]installedLaunch{
 	"codex": {
 		arguments: []string{"app-server", "--listen", "stdio://"},
-		network:   []string{"chatgpt.com:443", "api.openai.com:443", "auth.openai.com:443"},
+		// ChatGPT's installed-plugin synchronization downloads signed bundles
+		// from these regional storage hosts (FEN-1400). Keep exact HTTPS
+		// destinations: neither arbitrary hosts nor a content-domain wildcard.
+		network: []string{
+			"chatgpt.com:443", "api.openai.com:443", "auth.openai.com:443",
+			"sdmntprcentralus.oaiusercontent.com:443",
+			"sdmntprkoreacentral.oaiusercontent.com:443",
+			"sdmntprnortheu.oaiusercontent.com:443",
+			"sdmntprsouthcentralus.oaiusercontent.com:443",
+			"sdmntprwestus.oaiusercontent.com:443",
+			"sdmntprwestus3.oaiusercontent.com:443",
+		},
 		// The npm package's bin/codex.js only locates this platform binary;
 		// the sandbox runs the binary itself, so no node runtime is exposed.
 		native: func(script string) []string {

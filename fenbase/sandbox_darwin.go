@@ -14,6 +14,7 @@ type sandboxProfile struct {
 	Environment     []string
 	NetworkAllow    []string
 	ProxyExecutable string
+	DiagnosticLog   string
 	Sidecar         []string
 	SidecarReady    string
 	Binds           map[string]string
