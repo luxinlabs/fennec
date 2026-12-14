@@ -133,13 +133,15 @@ export function sanitizeEvent(raw) {
 // telemetry-schema.json lists under columns.
 export function dataPoint(event) {
   const { columns } = schema;
+  const spec = schema.events[event.event];
+  const aliases = { ...spec?.columns, ...spec?.op_columns?.[event.op] };
   const double = value => (value === undefined ? -1 : typeof value === 'boolean' ? Number(value) : value);
   return {
     // A fresh index per event: Analytics Engine samples writes that share an
     // index, which would drop some of one install's events.
     indexes: [crypto.randomUUID()],
-    blobs: columns.blobs.map(field => event[schema.events[event.event]?.columns?.[field] ?? field] ?? event[field] ?? ''),
-    doubles: columns.doubles.map(field => double(event[schema.events[event.event]?.columns?.[field] ?? field] ?? event[field])),
+    blobs: columns.blobs.map(field => event[aliases[field] ?? field] ?? event[field] ?? ''),
+    doubles: columns.doubles.map(field => double(event[aliases[field] ?? field] ?? event[field])),
   };
 }
 

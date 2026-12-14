@@ -138,13 +138,16 @@ test('schema columns cover every event field exactly once', () => {
   }
   for (const name of Object.keys(schema.events)) assert.match(name, /^[a-z]+(_[a-z]+)+$/, name);
   for (const [name, spec] of Object.entries(schema.events)) {
-    for (const [slot, field] of Object.entries(spec.columns ?? {})) {
+    const mappings = [spec.columns ?? {}, ...Object.values(spec.op_columns ?? {})];
+    for (const op of Object.keys(spec.op_columns ?? {})) assert.ok(schema.enums.op.includes(op), op);
+    for (const [slot, field] of mappings.flatMap(mapping => Object.entries(mapping))) {
       assert.ok(stored.has(slot), `${name}.${slot}`);
-      assert.ok(schema.columns.doubles.includes(slot) ? ['number', 'bool', 'timestamp'].includes(spec.fields[field]) : spec.fields[field]?.startsWith('enum:'), `${name}.${field}`);
+      assert.ok(schema.columns.doubles.includes(slot) ? ['number', 'bool', 'timestamp'].includes(spec.fields[field]) : (spec.fields[field]?.startsWith('enum:') || spec.fields[field] === 'release_version'), `${name}.${field}`);
       assert.ok(!Object.hasOwn(schema.common, slot), `${name}.${slot} overrides identity`);
     }
-    const blobFields = schema.columns.blobs.flatMap(slot => spec.columns?.[slot] ? [spec.columns[slot], slot] : [slot]);
-    const doubleFields = schema.columns.doubles.flatMap(slot => spec.columns?.[slot] ? [spec.columns[slot], slot] : [slot]);
+    const fieldsInSlot = slot => [...new Set([slot, ...mappings.map(mapping => mapping[slot]).filter(Boolean)])];
+    const blobFields = schema.columns.blobs.flatMap(fieldsInSlot);
+    const doubleFields = schema.columns.doubles.flatMap(fieldsInSlot);
     for (const [field, kind] of Object.entries(spec.fields)) {
       assert.equal([...blobFields, ...doubleFields].filter(value => value === field).length, 1, `${name}.${field}`);
       const column = doubleFields.includes(field) ? 'double' : 'blob';
@@ -464,7 +467,14 @@ test('update check retains bounded metadata diagnostics without changing other o
   const event = sanitizeEvent(raw);
   const point = dataPoint(event);
   assert.equal(event.error, 'metadata');
-  assert.deepEqual(point.blobs.slice(16, 20), ['r2', '0.5.63', 'checksum', 'missing_digest']);
+  assert.equal(point.blobs[12], 'r2');
+  assert.equal(point.blobs[19], '0.5.63');
+  assert.equal(point.blobs[11], 'checksum');
+  assert.equal(point.blobs[14], 'missing_digest');
+  const correlated = dataPoint(sanitizeEvent({ ...raw, project_id: INSTALL, message_id: SESSION, run_id: INSTALL }));
+  assert.deepEqual(correlated.blobs.slice(16, 19), [INSTALL, SESSION, INSTALL]);
+  const oldCheck = dataPoint(sanitizeEvent({ ...base, event: 'operation_finished', op: 'update_check', step: 'checking' }));
+  assert.equal(oldCheck.blobs[11], 'checking');
   for (const field of ['url', 'path', 'error_text']) assert.equal(event[field], undefined);
   for (const value of ['0.5.63-dev.private', '0.5.63+private', '0.5.63\n', 'https://private.example', '/Users/private', '99999.5.63']) {
     assert.equal(sanitizeEvent({ ...raw, target_version: value }).target_version, undefined);

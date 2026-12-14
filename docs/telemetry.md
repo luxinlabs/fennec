@@ -1045,14 +1045,16 @@ A shorter caller deadline and cancellation always win.
 
 | Field | AE column | Meaning |
 |---|---|---|
-| `update_source` | blob17 | Final feed source: `r2`, `github`, or `custom`; not the ZIP or checksum host. |
-| `target_version` | blob18 | Final attempt's parsed numeric release version (`N.N.N` only), if known. Custom suffixes and build metadata are omitted. Sender `version` is unchanged. |
-| `update_stage` | blob19 | `feed`, `checksum`, `asset`, or `complete`. |
-| `update_reason` | blob20 | `ok`, `fallback` (recovered through GitHub), `request_failed`, `http_status`, `invalid_response`, `missing_asset`, `missing_url`, `missing_digest`, `timeout`, or `canceled`. |
+| `update_source` | blob13 | Final feed source: `r2`, `github`, or `custom`; not the ZIP or checksum host. |
+| `target_version` | blob20 | Final attempt's parsed numeric release version (`N.N.N` only), if known. Custom suffixes and build metadata are omitted. Sender `version` is unchanged. |
+| `update_stage` | blob12 | `feed`, `checksum`, `asset`, or `complete`. |
+| `update_reason` | blob15 | `ok`, `fallback` (recovered through GitHub), `request_failed`, `http_status`, `invalid_response`, `missing_asset`, `missing_url`, `missing_digest`, `timeout`, or `canceled`. |
 
 HTTP status is retained in `status` when the final error carries it. These
-optional aliases are accepted only for `update_check`; other operations keep
-their existing project/message/run IDs and message_kind columns. Initial and
+optional aliases apply only to `update_check` and reuse its route/message_kind/step/method slots.
+Common project/message/run identity columns are never overridden. Other operations
+keep their existing column meanings; old update checks without the new fields
+retain their original values. Initial and
 intermediate requests are not separate operation completions. A successful
 fallback reports its selected release and `github/complete/fallback`; it does
 not claim that R2 succeeded. A failed fallback reports its final attempt, while
