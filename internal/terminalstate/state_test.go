@@ -71,6 +71,7 @@ func TestRestoreDisablesReportingBeforeEchoAndDiscardsQueuedReports(t *testing.T
 				if !strings.Contains(output.String(), "\x1b>") {
 					t.Fatal("application keypad left enabled")
 				}
+				assertScreenCleanupAfterAltExit(t, output.String())
 			}
 			// Inspect the queue in raw mode, so canonical buffering cannot hide leftovers.
 			again, e := term.MakeRaw(int(slave.Fd()))
@@ -97,6 +98,27 @@ func assertKeyboardReset(t *testing.T, output string) {
 		reset := strings.Index(screen, "\x1b[=0;1u")
 		if pop < 0 || reset < pop || !strings.Contains(screen, "\x1b[>4;0m") {
 			t.Fatalf("keyboard stack or flags survived on a screen: %q", screen)
+		}
+	}
+}
+func assertScreenCleanupAfterAltExit(t *testing.T, output string) {
+	t.Helper()
+	_, after, found := strings.Cut(output, "\x1b[?1049l")
+	if !found {
+		t.Fatal("alternate screen was not exited")
+	}
+	sgr := strings.Index(after, "\x1b[0m")
+	clearDown := strings.Index(after, "\x1b[J")
+	if clearDown < 0 {
+		clearDown = strings.Index(after, "\x1b[0J")
+	}
+	showCursor := strings.Index(after, "\x1b[?25h")
+	if sgr < 0 || clearDown < sgr || showCursor < 0 {
+		t.Fatalf("expected SGR reset then erase-to-end-of-screen and visible cursor after ?1049l, got: %q", after)
+	}
+	for _, forbidden := range []string{"\x1b[2J", "\x1b[3J", "\x1bc"} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("restore must not wipe scrollback/screen unconditionally (%q): %q", forbidden, output)
 		}
 	}
 }
