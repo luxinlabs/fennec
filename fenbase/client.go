@@ -155,11 +155,39 @@ func DialWithDialer(ctx context.Context, uri ConnectionURI, netDial func(ctx con
 		conn.Close()
 		return nil, errors.New("server does not support the required control/1 session protocol")
 	}
-	conn.SetReadDeadline(time.Time{})
+	// A link whose network path died without a reset used to stay
+	// "connected" until TCP gave up, minutes later, while every call timed
+	// out (FEN-1395). The server answers a ping on its own, so silence for
+	// linkSilence means the path is gone and the link closes to reconnect.
+	conn.SetReadDeadline(time.Now().Add(linkSilence))
+	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(linkSilence)) })
 	client := &Client{conn: conn, Workspace: response.Workspace, pending: map[string]chan Message{}, events: make(chan Message), eventQueue: make(chan Message, 128), done: make(chan struct{})}
 	go client.publishEvents()
 	go client.read()
+	go client.keepAlive()
 	return client, nil
+}
+
+// linkPing and linkSilence are variables so a test can shorten them.
+var (
+	linkPing    = 5 * time.Second
+	linkSilence = 20 * time.Second
+)
+
+func (client *Client) keepAlive() {
+	ticker := time.NewTicker(linkPing)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-client.done:
+			return
+		case <-ticker.C:
+			if client.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(linkPing)) != nil {
+				client.conn.Close()
+				return
+			}
+		}
+	}
 }
 
 func (client *Client) read() {
