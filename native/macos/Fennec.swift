@@ -742,6 +742,16 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         terminalTransport = nil
     }
 
+    // The existing background benchmark can exercise the real transport without
+    // launching a second companion, status item, or foreground window.
+    func benchmarkTerminal(_ message: [String:Any], web: PanelWebView, context: String) {
+        guard ProcessInfo.processInfo.environment["FENNEC_TEST_MODE"] == "1",
+              ProcessInfo.processInfo.environment["FENNEC_MENUBAR_BENCH"] != nil else { return }
+        self.web = web
+        activeServiceContext = context
+        handleTerminal(message)
+    }
+
     private func handleTerminal(_ message: [String:Any]) {
         guard let type = message["type"] as? String, let generation = message["generation"] as? String else { return }
         if type == "terminal-error" {

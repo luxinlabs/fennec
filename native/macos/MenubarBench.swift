@@ -23,6 +23,7 @@ final class MenubarBenchDelegate: NSObject, NSApplicationDelegate, WKNavigationD
     private var openSamples: [Double] = []
     private var watchdog: Timer?
     private var acceptanceSteps: [[String: String]] = []
+    private var terminalCompanion: Companion?
 
     init(outputPath: String, sampleCount: Int, sourceCommit: String) {
         self.outputPath = outputPath
@@ -31,7 +32,15 @@ final class MenubarBenchDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         super.init()
     }
 
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard ProcessInfo.processInfo.environment["FENNEC_TEST_MODE"] == "1",
+              let context = ProcessInfo.processInfo.environment["FENNEC_MENUBAR_NATIVE_CONTEXT"], !context.isEmpty,
+              let text = message.body as? String, let data = text.data(using: .utf8),
+              let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let type = value["type"] as? String, type.hasPrefix("terminal-") else { return }
+        if terminalCompanion == nil { terminalCompanion = Companion() }
+        terminalCompanion?.benchmarkTerminal(value, web: web, context: context)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -125,7 +134,8 @@ final class MenubarBenchDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         web.evaluateJavaScript("window.acceptanceTheme = '\(theme)';\n" + (step["script"] ?? "")) { [weak self] _, error in
             guard let self else { return }
             if let error { self.finish(failure: "Acceptance assertion failed: \(error)"); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            let wait = min(30_000, max(200, Int(step["wait_ms"] ?? "") ?? 200))
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(wait) / 1000) { [weak self] in
                 guard let self else { return }
                 guard let name = step["screenshot"], !name.isEmpty else { self.runAcceptanceStep(); return }
                 guard URL(fileURLWithPath: name).lastPathComponent == name, name.hasSuffix(".png") else {
