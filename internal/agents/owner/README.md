@@ -81,8 +81,8 @@ package. A new board call means a new method on `Board`.
 | `ingestions.go` | `ingestion` tool, findings and review prompts, `HealthBody` |
 | `watchers.go` | `watcher` tool: watchers it declares, proposal cards (FEN-441) |
 | `ledger.go` | watcher ledger accounting, wake helpers, and agenda/onboarding state |
-| `knowledge.go` | `knowledge` tool: the project knowledge, the shared GLOBAL_TASTE (all projects), TASTE.md, AGENDA.md |
-| `agenda.go` | work sessions on AGENDA.md paced by quota, KR monitors and format review acknowledgments (`agenda action=reviewed`) (FEN-471) |
+| `knowledge.go` | `knowledge` tool: the project knowledge, the shared GLOBAL_TASTE (all projects), TASTE.md |
+| `agenda.go` | work sessions paced by quota from open threads and channel history (FEN-471) |
 | `usage.go` | the subscriptions' quota (level and Quota line) from the board's Magpie reading, `Board.SubscriptionUsage` (FEN-471, FEN-472) |
 | `watch_*.go` | channel file watch |
 

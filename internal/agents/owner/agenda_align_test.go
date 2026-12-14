@@ -231,8 +231,6 @@ func TestLiveNewProjectOnboarding(t *testing.T) {
 				}
 				return false
 			})
-			_, agendaBody, _ := store.KnowledgeDoc(p.ID, board.AgendaDoc)
-			t.Logf("[%s] Drafted AGENDA.md:\n%s", tc.lang, agendaBody)
 		})
 	}
 }

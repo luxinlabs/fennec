@@ -196,13 +196,13 @@ func writeLedger(b *strings.Builder, book board.WatcherBook, statuses []ingestio
 	b.WriteString("\n")
 }
 
-// withReviewGuide puts the demand, agenda and completion guides before the
+// withReviewGuide puts the demand, work-session and completion guides before the
 // prompt's last paragraph.
 func withReviewGuide(prompt string) string {
-	guide := demandGuide + agendaGuide + completionGuide
+	guide := demandGuide + workSessionGuide + completionGuide
 	const before = "\nWhen the person answers a thread's question here"
 	if i := strings.LastIndex(prompt, before); i >= 0 {
-		return board.AgendaText(prompt[:i] + "\n" + guide + prompt[i:])
+		return prompt[:i] + "\n" + guide + prompt[i:]
 	}
-	return board.AgendaText(prompt + "\n\n" + guide)
+	return prompt + "\n\n" + guide
 }

@@ -99,6 +99,9 @@ func TestCapacityPatrolWakesOncePerChange(t *testing.T) {
 	}
 	once("a thread stalled")
 
+	if err := os.MkdirAll(s.KnowledgePath(p.ID), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	note := filepath.Join(s.KnowledgePath(p.ID), "release-notes.md")
 	if err := os.WriteFile(note, []byte("---\ntype: Note\ntitle: Release notes\n---\n\nShip on Fridays.\n"), 0o644); err != nil {
 		t.Fatal(err)

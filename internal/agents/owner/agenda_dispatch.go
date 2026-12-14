@@ -103,52 +103,8 @@ func patrolKnowledgeSeen(store Board, project string) {
 	})
 }
 
-func agendaCandidates(body string) int {
-	type item struct {
-		indent                   int
-		eligible, children, done bool
-	}
-	var stack []item
-	count := 0
-	flush := func(indent int) {
-		for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
-			last := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if last.eligible && !last.children {
-				count++
-			}
-		}
-	}
-	role := ""
-	for _, line := range strings.Split(body, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "## ") {
-			flush(-1)
-			role, _ = board.AgendaRole(strings.TrimPrefix(trimmed, "## "))
-			continue
-		}
-		if role != board.AgendaWorking && role != board.AgendaNext {
-			continue
-		}
-		text, _, done, ok := board.AgendaItem(line)
-		if !ok {
-			continue
-		}
-		indent := len(line) - len(strings.TrimLeft(line, " \t"))
-		flush(indent)
-		if len(stack) > 0 {
-			parent := &stack[len(stack)-1]
-			parent.children = true
-			done = done || parent.done
-		}
-		stack = append(stack, item{indent: indent, done: done, eligible: !done && text != "" && len(board.AgendaThreads(line)) == 0 && !board.IsAgendaMaintenance(text)})
-	}
-	flush(-1)
-	return count
-}
-
-func (r Runner) dispatchProgress(project, text, level string, previous *board.AgendaDispatch, now time.Time) (*board.AgendaDispatch, error) {
-	state := &board.AgendaDispatch{Checked: now, Candidates: agendaCandidates(text), Quota: level}
+func (r Runner) dispatchProgress(project, level string, previous *board.AgendaDispatch, now time.Time) (*board.AgendaDispatch, error) {
+	state := &board.AgendaDispatch{Checked: now, Quota: level}
 	switch level {
 	case QuotaPlenty:
 		state.Capacity = 3
@@ -162,9 +118,11 @@ func (r Runner) dispatchProgress(project, text, level string, previous *board.Ag
 	for _, thread := range threads {
 		if thread.Status == board.Working {
 			state.Running++
+		} else if thread.Status != board.Resolved {
+			state.Candidates++
 		}
 	}
-	if state.Candidates > 0 && state.Running < state.Capacity {
+	if state.Running < state.Capacity && (state.Candidates > 0 || r.hasActivity(project)) {
 		state.IdleSince = now
 		if previous != nil && !previous.IdleSince.IsZero() {
 			state.IdleSince = previous.IdleSince
@@ -192,5 +150,5 @@ func (r Runner) dispatchPending(project string) bool {
 }
 
 func dispatchSection(state *board.AgendaDispatch) string {
-	return fmt.Sprintf("\n## Dispatch capacity\n\n%d unthreaded agenda candidates, %d working threads, target %d concurrent threads; spare capacity has persisted for %d seconds. Review and requests awaiting a decision or credentials block only their own dependent work. Search existing threads, then dispatch independent work from Working, then Next until capacity is filled. When Working has no actionable work, promote the next item from Next into Working and replenish Next within the project's Goals. If a candidate is blocked, record its concrete dependency and continue with others.\n", state.Candidates, state.Running, state.Capacity, state.IdleSeconds)
+	return fmt.Sprintf("\n## Dispatch capacity\n\n%d open non-working threads, %d working threads, target %d concurrent threads; spare capacity has persisted for %d seconds. Review and requests awaiting a decision or credentials block only their own dependent work. Check recent channel messages and open threads (thread_list / thread_search) to follow up, retry failed or stalled work, or start independent next work until capacity is filled.\n", state.Candidates, state.Running, state.Capacity, state.IdleSeconds)
 }

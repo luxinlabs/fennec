@@ -49,8 +49,6 @@ func TestRunPromptKeepsRulesWithoutRepeatingThem(t *testing.T) {
 		"do not ssh/scp/probe hosts you were not given",
 		// The owner's request goes to review.
 		"never close it yourself",
-		// Agenda rules stay in the prompt (not moved in FEN-862).
-		"thread keys appear only on second-level Working tasks",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, prompt)

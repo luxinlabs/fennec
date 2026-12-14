@@ -87,21 +87,8 @@ func TestOperationsRejectsCancelledAndOldGenerationChanges(t *testing.T) {
 	}
 }
 
-func TestOperationsKnowledgeKeepsHumanGoalsAndPaginates(t *testing.T) {
-	_, server, connection, store, config := boardFixture(t)
-	service := ownerBoard{Store: store, authorize: func() error { return nil }}
-	_, _, err := service.EditKnowledge(config.Project, board.KnowledgeEdit{ID: board.AgendaDoc, Action: board.KnowledgeReplaceSection, Section: "Goals", Text: "changed"})
-	if err == nil {
-		t.Fatal("agent changed human goals")
-	}
-	_, _, err = service.EditKnowledge(config.Project, board.KnowledgeEdit{ID: "agenda.md", Action: board.KnowledgeReplaceSection, Section: "Goals", Text: "changed"})
-	if err == nil {
-		t.Fatal("agenda filename alias bypassed human ownership")
-	}
-	_, _, err = service.EditKnowledge(config.Project, board.KnowledgeEdit{ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Next", Text: "## Goals\nchanged"})
-	if err == nil {
-		t.Fatal("agent injected goal section")
-	}
+func TestOperationsKnowledgePaginates(t *testing.T) {
+	_, server, connection, _, _ := boardFixture(t)
 	value, err := server.dispatch(connection, Message{Type: "board.knowledge.list", Data: payload(map[string]int{"limit": 1})})
 	if err != nil || len(value.(map[string]any)["items"].([]board.Concept)) != 1 {
 		t.Fatalf("knowledge pagination: %v %v", value, err)

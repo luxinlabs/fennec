@@ -15,15 +15,15 @@ import (
 func TestKnowledgeDeltaUsesCompactDiffAndSkipsIdenticalExcerpt(t *testing.T) {
 	store, project := setup(t)
 	runner := Runner{Store: store}
-	// Seed a large AGENDA.md with many lines so a 1-line edit is much smaller than the full doc.
+	// Seed a large TASTE.md with many lines so a 1-line edit is much smaller than the full doc.
 	var seed strings.Builder
 	for i := 0; i < 60; i++ {
-		seed.WriteString("- [ ] Existing roadmap item number ")
+		seed.WriteString("- Existing preference number ")
 		seed.WriteString(strings.Repeat("x", 40))
 		seed.WriteString("\n")
 	}
 	if _, _, err := store.EditKnowledge(project.ID, board.KnowledgeEdit{
-		ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Priorities", Text: seed.String(), Why: "seed",
+		ID: board.TasteDoc, Action: board.KnowledgeAppend, Section: "Design", Text: seed.String(), Why: "seed",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestKnowledgeDeltaUsesCompactDiffAndSkipsIdenticalExcerpt(t *testing.T) {
 
 	// One-line edit inside the excerpt should produce a compact diff, not resend the whole doc.
 	if _, _, err := store.EditKnowledge(project.ID, board.KnowledgeEdit{
-		ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Priorities", Text: "- [ ] Track owner token avg under 100k", Why: "add",
+		ID: board.TasteDoc, Action: board.KnowledgeAppend, Section: "Design", Text: "- Track owner token avg under 100k", Why: "add",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -39,19 +39,19 @@ func TestKnowledgeDeltaUsesCompactDiffAndSkipsIdenticalExcerpt(t *testing.T) {
 	if !strings.Contains(delta, "Track owner token avg under 100k") {
 		t.Fatalf("diff missing new line:\n%s", delta)
 	}
-	if len(delta) >= len(before[2].prompt)/2 {
-		t.Fatalf("expected compact diff (< %d bytes), got %d bytes:\n%s", len(before[2].prompt)/2, len(delta), delta)
+	if len(delta) >= len(before[1].prompt)/2 {
+		t.Fatalf("expected compact diff (< %d bytes), got %d bytes:\n%s", len(before[1].prompt)/2, len(delta), delta)
 	}
 
 	// Edit beyond the 6 KB excerpt should NOT resend the unchanged 6 KB excerpt.
 	if _, _, err := store.EditKnowledge(project.ID, board.KnowledgeEdit{
-		ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Backlog", Text: strings.Repeat("- [ ] Backlog entry for overflow\n", 250), Why: "fill",
+		ID: board.TasteDoc, Action: board.KnowledgeAppend, Section: "Wording", Text: strings.Repeat("- Wording entry for overflow\n", 250), Why: "fill",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	beforeTail := runner.knowledgeDocuments(project.ID)
 	if _, _, err := store.EditKnowledge(project.ID, board.KnowledgeEdit{
-		ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Backlog", Text: "- [ ] Tail item outside excerpt", Why: "tail",
+		ID: board.TasteDoc, Action: board.KnowledgeAppend, Section: "Wording", Text: "- Tail item outside excerpt", Why: "tail",
 	}); err != nil {
 		t.Fatal(err)
 	}

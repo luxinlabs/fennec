@@ -133,7 +133,6 @@ func TestOwnerActivityBypassesIdleBackoff(t *testing.T) {
 	start := *now
 	_, err := s.ChangeAgenda(p.ID, func(b *board.AgendaBook) error {
 		b.Woke = start
-		b.Reviewed = board.AgendaReviewRevision(text)
 		b.Dispatch = &board.AgendaDispatch{IdleSince: start}
 		for i := 0; i < 4; i++ {
 			b.Sessions = append(b.Sessions, board.AgendaSession{At: start, Outcome: "nothing"})

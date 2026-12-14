@@ -57,26 +57,26 @@ func TestTasteAndGoalShapeThePrompt(t *testing.T) {
 	r := Runner{Store: s}
 	m, _ := s.PostMain(p.ID, "jordanlee", "hi", false)
 	text := r.firstPrompt(p.ID, []board.MainMessage{m})
-	if !strings.HasPrefix(text, "# The person's taste (in all projects, then this project's) and your agenda for the project") ||
-		!strings.Contains(text, "## GLOBAL_TASTE (the person's taste in all their projects)\n(empty so far)\n## TASTE.md (this project's own taste; it wins over GLOBAL_TASTE where they differ)\n(empty so far)\n## AGENDA.md (your agenda for this project)\n(empty so far)\n") {
+	if !strings.HasPrefix(text, "# The person's taste (in all projects, then this project's;") ||
+		!strings.Contains(text, "## GLOBAL_TASTE (the person's taste in all their projects)\n(empty so far)\n## TASTE.md (this project's own taste; it wins over GLOBAL_TASTE where they differ)\n(empty so far)\n") {
 		t.Fatalf("first prompt:\n%s", text)
 	}
-	if _, _, err := s.EditKnowledge(p.ID, board.KnowledgeEdit{ID: board.AgendaDoc, Action: board.KnowledgeAppend, Section: "Goals", Text: "1. Responsive desktop", Why: "w"}); err != nil {
+	if _, _, err := s.EditKnowledge(p.ID, board.KnowledgeEdit{ID: board.GlobalTasteDoc, Action: board.KnowledgeAppend, Section: "Design", Text: "- Responsive desktop", Why: "w"}); err != nil {
 		t.Fatal(err)
 	}
 	know := r.knowledgeContext(p.ID)
-	if !strings.Contains(know, "## AGENDA.md (your agenda for this project)\n# Agenda\n## Goals\n1. Responsive desktop\n## Working\n## Next\n") || strings.Contains(know, "description:") {
+	if !strings.Contains(know, "- Responsive desktop") || strings.Contains(know, "description:") {
 		t.Fatalf("context:\n%s", know)
 	}
 	// A kept conversation gets them again only when they changed.
 	c, _ := s.Main(p.ID)
 	o := &ownerSession{board: r.boardContext(p.ID), knowledge: r.knowledgeDocuments(p.ID), seen: m.ID}
 	m2, _ := s.PostMain(p.ID, "jordanlee", "next", false)
-	if next := r.nextPrompt(p.ID, o, c, []board.MainMessage{m2}, o.board); strings.Contains(next, "taste or the project's agenda changed") {
+	if next := r.nextPrompt(p.ID, o, c, []board.MainMessage{m2}, o.board); strings.Contains(next, "taste changed since your last turn") {
 		t.Fatalf("unchanged knowledge sent again:\n%s", next)
 	}
 	s.EditKnowledge(p.ID, board.KnowledgeEdit{ID: board.TasteDoc, Action: board.KnowledgeAppend, Section: "Design", Text: "- Restrained UI", Why: "w"})
-	if next := r.nextPrompt(p.ID, o, c, []board.MainMessage{m2}, o.board); !strings.Contains(next, "taste or the project's agenda changed") || !strings.Contains(next, "- Restrained UI") || strings.Contains(next, "## GLOBAL_TASTE") || strings.Contains(next, "## AGENDA.md") {
+	if next := r.nextPrompt(p.ID, o, c, []board.MainMessage{m2}, o.board); !strings.Contains(next, "taste changed since your last turn") || !strings.Contains(next, "- Restrained UI") || strings.Contains(next, "## GLOBAL_TASTE") {
 		t.Fatalf("changed knowledge not sent:\n%s", next)
 	}
 	// A long document is cut, with a pointer to the rest.

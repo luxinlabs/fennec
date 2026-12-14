@@ -30,12 +30,6 @@ func (store ownerBoard) EditKnowledge(project string, edit board.KnowledgeEdit) 
 	if err := store.authorize(); err != nil {
 		return board.Concept{}, board.KnowledgeChange{}, err
 	}
-	if board.NormalizeKnowledgeID(edit.ID) == board.AgendaDoc {
-		role, _ := board.AgendaRole(edit.Section)
-		if (edit.Action != board.KnowledgeAppend && edit.Action != board.KnowledgeReplaceSection) || (role != board.AgendaWorking && role != board.AgendaNext) || strings.Contains("\n"+edit.Text, "\n## ") {
-			return board.Concept{}, board.KnowledgeChange{}, errors.New("owner may edit only Working and Next sections; Goals remain human-owned")
-		}
-	}
 	return store.Store.EditKnowledge(project, edit)
 }
 
@@ -144,7 +138,7 @@ func (server *Server) startBoardOwner(ctx context.Context, workspace Workspace, 
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	runtime := &boardOwnerRuntime{config: config, cancel: cancel, done: make(chan struct{})}
-	tools := []string{"post", "thread", "form", "finish", "thread_search", "thread_list", "thread_read", "history_list", "history_read", "history_grep", "knowledge", "agenda", "watcher", "ingestion"}
+	tools := []string{"post", "thread", "form", "finish", "thread_search", "thread_list", "thread_read", "history_list", "history_read", "history_grep", "knowledge", "watcher", "ingestion"}
 	runner := owner.Runner{Store: ownerBoard{Store: store, authorize: authorize, previews: func(refs []board.PreviewReference) error {
 		return server.validatePreviews(&peer{user: user, epoch: config.OwnerEpoch}, workspace, refs)
 	}}, Magpie: magpie, ToolNames: tools, Agenda: owner.AgendaConfig{Off: true}, AuthorizeTool: func(name string) error {

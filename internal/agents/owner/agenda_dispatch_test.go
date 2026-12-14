@@ -9,26 +9,6 @@ import (
 	"fennec/internal/board"
 )
 
-func TestAgendaCandidates(t *testing.T) {
-	for _, test := range []struct {
-		name, body string
-		want       int
-	}{
-		{"next milestone", "## Next\n- [ ] Deliver next milestone", 1},
-		{"linked children", "## Working\n- [ ] Milestone\n  - [ ] Review (NR-1)\n  - [ ] Decision (NR-2)", 0},
-		{"unlinked child", "## Working\n- [ ] Milestone\n  - [x] Done\n  - [ ] New task\n## Next\n- [ ] Next milestone", 2},
-		{"working section", "## Working\n- [ ] Priority\n  - [ ] Tracked (NR-1)\n- [ ] Agent outcome\n  - [ ] Unlinked task\n## Next\n- [ ] Queued", 2},
-		{"completed parent", "## Working\n- [x] Done\n  - [ ] Obsolete child", 0},
-		{"goals only", "## Goals\n1. Long term direction\n## Shipped\n- [x] Done", 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := agendaCandidates(test.body); got != test.want {
-				t.Fatalf("candidates = %d, want %d", got, test.want)
-			}
-		})
-	}
-}
-
 func TestDispatchSkipsDeletedProject(t *testing.T) {
 	r, store, project, now, _ := agendaRunner(t, QuotaPlenty)
 	if _, err := store.CreateProject(board.Project{Name: "Remaining project", Key: "RP", Color: "#6b7cff"}); err != nil {
@@ -119,20 +99,15 @@ func TestWorkSessionDispatchesWithoutChanges(t *testing.T) {
 	drain(t, store, project)
 	*now = now.Add(time.Minute)
 	r.tickAgenda(*now, []string{project.ID})
-	if len(agendaWakes(t, store, project)) != 1 {
-		t.Fatal("did not retry after a session left capacity unused")
-	}
-	withAgenda(t, store, project, "## Goals\n1. Ship useful work\n## Working\n- [ ] Milestone\n  - [ ] Dispatched (NR-2)\n## Next\n## Shipped\n")
-	*now = now.Add(time.Minute)
-	r.tickAgenda(*now, []string{project.ID})
-	if state := book(t, store, project).Dispatch; !state.IdleSince.IsZero() || state.IdleSeconds != 0 {
-		t.Fatalf("idle metric did not reset: %+v", state)
+	if len(agendaWakes(t, store, project)) != 0 {
+		t.Fatal("retried capacity wake while nothing changed (FEN-1383)")
 	}
 }
 
 func TestDispatchProgressCapacityAndQuota(t *testing.T) {
 	r, store, project, now, _ := agendaRunner(t, QuotaPlenty)
-	state, err := r.dispatchProgress(project.ID, "## Next\n- [ ] More work", QuotaTight, nil, *now)
+	withAgenda(t, store, project, "")
+	state, err := r.dispatchProgress(project.ID, QuotaTight, nil, *now)
 	if err != nil || !state.IdleSince.IsZero() || state.Capacity != 0 {
 		t.Fatalf("tight at zero running: %+v, %v", state, err)
 	}
@@ -140,13 +115,13 @@ func TestDispatchProgressCapacityAndQuota(t *testing.T) {
 		if _, err := store.CreateRequest(project.ID, "person", "Independent work", "Work"); err != nil {
 			t.Fatal(err)
 		}
-		state, err := r.dispatchProgress(project.ID, "## Next\n- [ ] More work", QuotaPlenty, nil, *now)
+		state, err := r.dispatchProgress(project.ID, QuotaPlenty, nil, *now)
 		if err != nil || state.IdleSince.IsZero() != (count == 2) {
 			t.Fatalf("capacity with %d working: %+v, %v", count+1, state, err)
 		}
 	}
 	for _, level := range []string{QuotaPlenty, QuotaNormal, QuotaTight} {
-		state, err := r.dispatchProgress(project.ID, "## Next\n- [ ] More work", level, nil, *now)
+		state, err := r.dispatchProgress(project.ID, level, nil, *now)
 		if err != nil || !state.IdleSince.IsZero() {
 			t.Fatalf("full or tight must not be idle: %+v, %v", state, err)
 		}

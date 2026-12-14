@@ -128,7 +128,7 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 			if len(gateway.calls()) == 1 {
 				return toolAnswer(
 					[2]string{"thread", `{"action":"create","title":"Sidebar scroll","body":"Keep scroll position."}`},
-					[2]string{"knowledge", `{"action":"append","id":"AGENDA","section":"Working","text":"- Fix scroll ({{created}})","why":"filed {{created}}"}`},
+					[2]string{"knowledge", `{"action":"append","id":"TASTE","section":"Design","text":"- Fix scroll ({{created}})","why":"filed {{created}}"}`},
 					[2]string{"activity", `{"action":"add","summary":"Filed {{created}}","detail":"Tracking {{created}}","threads":["{{created}}"]}`},
 					[2]string{"post", `{"text":"Filed {{created}}."}`},
 					[2]string{"finish", `{}`},
@@ -146,8 +146,8 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 			t.Fatalf("calls=%d, want 1", len(gateway.calls()))
 		}
 		ref := fmt.Sprintf("%s-1", project.Key)
-		if _, text, err := store.KnowledgeDoc(project.ID, board.AgendaDoc); err != nil || !strings.Contains(text, "- Fix scroll ("+ref+")") {
-			t.Fatalf("agenda=%q, err=%v", text, err)
+		if _, text, err := store.KnowledgeDoc(project.ID, board.TasteDoc); err != nil || !strings.Contains(text, "- Fix scroll ("+ref+")") {
+			t.Fatalf("taste=%q, err=%v", text, err)
 		}
 		entries := board.ReadActivities(store.MainDir(project.ID), time.Now().UTC().Add(-time.Hour))
 		if len(entries) != 1 || entries[0].Summary != "Filed "+ref || entries[0].Detail != "Tracking "+ref || len(entries[0].Threads) != 1 || entries[0].Threads[0].Ref != ref {
@@ -176,7 +176,7 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 				return toolAnswer(
 					[2]string{"thread", `{"action":"create","title":"One","body":"First."}`},
 					[2]string{"thread", `{"action":"create","title":"Two","body":"Second."}`},
-					[2]string{"knowledge", `{"action":"append","id":"AGENDA","section":"Working","text":"- {{created}} and {{ created:2 }}","why":"filed {{created:2}}"}`},
+					[2]string{"knowledge", `{"action":"append","id":"TASTE","section":"Design","text":"- {{created}} and {{ created:2 }}","why":"filed {{created:2}}"}`},
 					[2]string{"activity", `{"action":"add","summary":"{{created}} and {{ created:2 }}","threads":["{{created}}","{{ created:2 }}"]}`},
 					[2]string{"finish", `{}`},
 				)
@@ -193,8 +193,8 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 			t.Fatalf("calls=%d, want 1", len(gateway.calls()))
 		}
 		ref1, ref2 := fmt.Sprintf("%s-1", project.Key), fmt.Sprintf("%s-2", project.Key)
-		if _, text, err := store.KnowledgeDoc(project.ID, board.AgendaDoc); err != nil || !strings.Contains(text, "- "+ref1+" and "+ref2) {
-			t.Fatalf("agenda=%q, err=%v", text, err)
+		if _, text, err := store.KnowledgeDoc(project.ID, board.TasteDoc); err != nil || !strings.Contains(text, "- "+ref1+" and "+ref2) {
+			t.Fatalf("taste=%q, err=%v", text, err)
 		}
 		entries := board.ReadActivities(store.MainDir(project.ID), time.Now().UTC().Add(-time.Hour))
 		if len(entries) != 1 || entries[0].Summary != ref1+" and "+ref2 || len(entries[0].Threads) != 2 || entries[0].Threads[0].Ref != ref1 || entries[0].Threads[1].Ref != ref2 {
@@ -208,7 +208,7 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 		gateway.answer = func(_ *http.Request, _ fakeRequest) map[string]any {
 			if len(gateway.calls()) == 1 {
 				return toolAnswer(
-					[2]string{"knowledge", `{"action":"append","id":"AGENDA","section":"Working","text":"- {{created}}","why":"filed {{created}}"}`},
+					[2]string{"knowledge", `{"action":"append","id":"TASTE","section":"Design","text":"- {{created}}","why":"filed {{created}}"}`},
 					[2]string{"activity", `{"action":"add","summary":"Filed {{created}}"}`},
 					[2]string{"finish", `{}`},
 				)
@@ -224,8 +224,8 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 		if len(gateway.calls()) != 2 {
 			t.Fatalf("calls=%d, want 2", len(gateway.calls()))
 		}
-		if _, text, err := store.KnowledgeDoc(project.ID, board.AgendaDoc); err == nil && strings.Contains(text, "{{created}}") {
-			t.Fatalf("agenda was written with unresolved ref: %q", text)
+		if _, text, err := store.KnowledgeDoc(project.ID, board.TasteDoc); err == nil && strings.Contains(text, "{{created}}") {
+			t.Fatalf("taste was written with unresolved ref: %q", text)
 		}
 		if entries := board.ReadActivities(store.MainDir(project.ID), time.Now().UTC().Add(-time.Hour)); len(entries) != 0 {
 			t.Fatalf("activity was recorded: %#v", entries)
@@ -243,7 +243,7 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 			if len(gateway.calls()) == 1 {
 				return toolAnswer(
 					[2]string{"thread", `{"action":"create","title":"","body":""}`},
-					[2]string{"knowledge", `{"action":"append","id":"AGENDA","section":"Working","text":"- Tracked","why":"filed"}`},
+					[2]string{"knowledge", `{"action":"append","id":"TASTE","section":"Design","text":"- Tracked","why":"filed"}`},
 					[2]string{"activity", `{"action":"add","summary":"Tracked"}`},
 					[2]string{"post", `{"text":"Done."}`},
 					[2]string{"finish", `{}`},
@@ -260,8 +260,8 @@ func TestKnowledgeAndActivityUseCreatedInBatch(t *testing.T) {
 		if len(gateway.calls()) != 2 {
 			t.Fatalf("calls=%d, want 2", len(gateway.calls()))
 		}
-		if _, text, err := store.KnowledgeDoc(project.ID, board.AgendaDoc); err == nil && strings.Contains(text, "Tracked") {
-			t.Fatalf("agenda was written after earlier failure: %q", text)
+		if _, text, err := store.KnowledgeDoc(project.ID, board.TasteDoc); err == nil && strings.Contains(text, "Tracked") {
+			t.Fatalf("taste was written after earlier failure: %q", text)
 		}
 		if entries := board.ReadActivities(store.MainDir(project.ID), time.Now().UTC().Add(-time.Hour)); len(entries) != 0 {
 			t.Fatalf("activity was recorded after earlier failure: %#v", entries)

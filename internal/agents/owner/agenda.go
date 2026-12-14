@@ -1,7 +1,6 @@
 package owner
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -178,10 +177,9 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 	if since.IsZero() {
 		since = now.Add(-24 * time.Hour)
 	}
-	text := r.agendaText(project)
 	quota := r.dispatchQuota(project, now)
 	level := quota.Level(now)
-	dispatch, err := r.dispatchProgress(project, text, level, a.Dispatch, now)
+	dispatch, err := r.dispatchProgress(project, level, a.Dispatch, now)
 	if err != nil {
 		return now.Add(agendaCheck), err
 	}
@@ -201,25 +199,6 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 	seen := r.patrolState(project)
 	if (a.Patrol == nil || *a.Patrol != seen) && !dispatch.IdleSince.IsZero() && now.Sub(dispatch.IdleSince) >= dispatchGap && now.Sub(a.Woke) >= capacityGap && !r.dispatchPending(project) {
 		why = append(why, "unused dispatch capacity")
-	}
-	// FEN-484 / FEN-919 / FEN-926: an agenda not yet in the three-section
-	// format gets a session to migrate it, at most once a day (until the owner
-	// agent has).
-	oldFormat := ""
-	if text != "" {
-		oldFormat = board.AgendaOldFormat(text)
-		if a.Reviewed != board.AgendaReviewRevision(text) {
-			if oldFormat != "" {
-				oldFormat += "; "
-			}
-			oldFormat += "review three-section Roadmap format for this content revision"
-		}
-	}
-	reviewRevision := board.AgendaReviewRevision(text)
-	firstReview := text != "" && a.Reviewed != reviewRevision && !strings.HasPrefix(a.ReviewRequested, board.AgendaReviewVersion)
-	reformat := oldFormat != "" && (firstReview || now.Sub(a.Reformat) >= reformatGap)
-	if reformat {
-		why = append(why, "agenda format")
 	}
 	if st := r.agendaStamp(project); st != m.stamp {
 		m.stamp = st
@@ -258,17 +237,13 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 	if _, err := r.Store.ChangeAgenda(project, func(b *board.AgendaBook) error {
 		b.Last, b.Woke = now, now
 		b.Patrol = &seen
-		if reformat {
-			b.Reformat = now
-			b.ReviewRequested = reviewRevision
-		}
 		b.Sessions = append(b.Sessions, board.AgendaSession{At: now, Why: why, Outcome: "pending", Quota: level})
 		return nil
 	}); err != nil {
 		return now.Add(time.Minute), err
 	}
 	m.first, m.last = time.Time{}, time.Time{}
-	body := r.agendaBody(project, now, since, changed, lines) + dispatchSection(dispatch) + formatSection(oldFormat, reformat) + "\n" + quota.Line(now, loc) + "\n"
+	body := r.agendaBody(project, now, since, changed, lines) + dispatchSection(dispatch) + "\n" + quota.Line(now, loc) + "\n"
 	if digest {
 		body += digestSection(activity, loc)
 	}
@@ -289,19 +264,6 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 	log.Printf("work session %s: started (%s; quota %s; %d bytes)", project, strings.Join(why, ", "), level, len(body))
 	r.agendaStatus(project, now, true)
 	return now.Add(agendaCheck), nil
-}
-
-// reformatGap: an agenda left in the older format is asked to be
-// rewritten again after this.
-const reformatGap = 24 * time.Hour
-
-// formatSection asks the owner agent to migrate an agenda that is not in
-// the three-section format yet (FEN-919 / FEN-926).
-func formatSection(why string, ask bool) string {
-	if !ask || why == "" {
-		return ""
-	}
-	return "\n## Agenda format\n\nAGENDA.md needs migration to the three-section Roadmap format (Goals / Working / Next) (" + why + "). Read it with knowledge action=read. Collapse legacy objectives/OKRs into concise priority-ordered lines under Goals preserving original intent, strip all [O·KR] labels, merge Backlog/Later into Next, drop any legacy Shipped section, and keep every open item, dependency and thread link intact. Rewrite as Your agenda says. Read the final AGENDA and call agenda action=reviewed with its review_revision only after actually reviewing it. Then continue the work session.\n"
 }
 
 // hasActivity: the project has a thread, a message from the person, or an
@@ -365,37 +327,8 @@ func (r Runner) agendaChanges(project string, since, now time.Time) (why, lines 
 			lines = append(lines, fmt.Sprintf("The person wrote %d message(s) in the channel (already answered; history_read for them).", n))
 		}
 	}
-	if changes, err := r.Store.KnowledgeChanges(project, agendaDoc()); err == nil {
-		n := 0
-		for _, c := range changes {
-			if c.At.After(since) && c.By != ownerBy {
-				n++
-				lines = append(lines, fmt.Sprintf("%s edited %s.md %s: %s", c.By, agendaDoc(), stamp(c.At, loc, "01-02 15:04"), oneLine(c.Summary, 160)))
-			}
-		}
-		if n > 0 {
-			why = append(why, "the agenda was edited")
-		}
-	}
 	return why, lines
 }
-
-// agendaText returns AGENDA.md's body when it has any non-heading entries, or "".
-func (r Runner) agendaText(project string) string {
-	c, _, err := r.Store.KnowledgeDoc(project, agendaDoc())
-	if err != nil {
-		return ""
-	}
-	for _, l := range strings.Split(c.Body, "\n") {
-		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
-			return c.Body
-		}
-	}
-	return ""
-}
-
-// agendaDoc is the agenda's note, AGENDA.md (FEN-470).
-func agendaDoc() string { return board.AgendaDoc }
 
 // agendaBody is the wake: what changed and the open threads count.
 // The instructions are in the (cached) system prompt.
@@ -444,61 +377,9 @@ func (r Runner) agendaStatus(project string, now time.Time, woke bool) {
 	}
 }
 
-// agendaTool acknowledges a completed AGENDA.md format migration review.
-var agendaTool = map[string]any{
-	"name":        "agenda",
-	"description": "Acknowledge AGENDA.md 3-section format review after reading it (action=reviewed, revision=review_revision).",
-	"inputSchema": map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"action":   map[string]any{"type": "string", "enum": []string{"reviewed"}},
-			"revision": map[string]any{"type": "string", "description": "review_revision from AGENDA read."},
-		},
-		"required":             []string{"action", "revision"},
-		"additionalProperties": false,
-	},
-}
-
-func (t Tools) agenda(raw json.RawMessage) (string, error) {
-	var in struct {
-		Action, Revision string
-	}
-	if json.Unmarshal(raw, &in) != nil {
-		return "", errors.New("invalid arguments")
-	}
-	if in.Action != "reviewed" {
-		return "", errors.New("action is reviewed; Roadmap cards are no longer supported")
-	}
-	concept, _, err := t.Store.KnowledgeDoc(t.Project, agendaDoc())
-	if err != nil {
-		return "", err
-	}
-	if in.Revision != board.AgendaReviewRevision(concept.Body) {
-		return "", errors.New("agenda changed or revision missing: read AGENDA again and review the current content")
-	}
-	if why := board.AgendaOldFormat(concept.Body); why != "" {
-		return "", fmt.Errorf("fix agenda format before acknowledging review: %s", why)
-	}
-	_, err = t.Store.ChangeAgenda(t.Project, func(agenda *board.AgendaBook) error {
-		agenda.Reviewed = in.Revision
-		return nil
-	})
-	return "Agenda format review recorded. No post needed.", err
-}
-
-// agendaGuide is the system prompt's part on the roadmap/agenda (FEN-919).
-const agendaGuide = `Your agenda: AGENDA.md is the project's Roadmap. The person owns Goals; you advance Working and Next.
-{AGENDA_FORMAT}
-Work sessions run around the clock after changes or unused capacity.
-- On "## Agenda format", migrate legacy content losslessly to the three-section format: collapse old objectives into concise priority-ordered lines under Goals preserving original intent, strip all [O·KR] labels, merge Backlog/Later into Next, drop any legacy Shipped section, and keep every open item, dependency and thread link. Read the final AGENDA and call agenda action=reviewed with its review_revision after actually reviewing it. Never rewrite a well-formed three-section AGENDA.md back into OKRs or 4/5 sections.
-- Before creating a thread, search existing threads with thread_search. Advance Working items by priority, follow up or retry stalled threads, and never restart work already moving. Remove completed items from Working instead of moving them to a Shipped section (completed activity appears in Wakeups). Only change or close Goals when the person confirms.
-Accepting threads: verify implementation yourself and close within TASTE authorization. Human-owned Goals and work explicitly reserved for personal inspection stay for human confirmation. Keep human-review items in one active checklist via replace="review_list" (posts fresh at bottom and hides previous checklist when adding new items; edits in place otherwise).
-Quota: use the supplied dispatchable subscription allowance. Plenty: keep three independent threads moving where code does not overlap; normal/unknown: one; tight: necessary repairs and human requests. Leave agent empty unless the person named one. Review, decisions and credentials block only dependent work. Promote Next items into Working when capacity permits, and replenish Next within the project's Goals. A capacity wake requires dispatching available work or recording a concrete dependency for every remaining candidate. Never expose quota figures unless asked.
+// workSessionGuide is the system prompt's part on work sessions and quota pacing.
+const workSessionGuide = `Work sessions: run around the clock after changes in threads, channel history, or knowledge notes.
+- Before creating a thread, search existing threads with thread_search and check recent channel history. Follow up or retry stalled/failed threads, and never restart work already moving.
+Accepting threads: verify implementation yourself and close within TASTE authorization. Work explicitly reserved for personal inspection and visible interface changes stay for human confirmation. Keep human-review items in one active checklist via replace="review_list" (posts fresh at bottom and hides previous checklist when adding new items; edits in place otherwise).
+Quota: use the supplied dispatchable subscription allowance. Plenty: keep three independent threads moving where code does not overlap; normal/unknown: one; tight: necessary repairs and human requests. Leave agent empty unless the person named one. Review, decisions and credentials block only dependent work. Never expose quota figures unless asked.
 `
-
-func init() {
-	toolList = append(toolList, agendaTool)
-	ownerTools = append(ownerTools, map[string]any{"type": "function", "function": map[string]any{
-		"name": agendaTool["name"], "description": agendaTool["description"], "parameters": agendaTool["inputSchema"],
-	}})
-}

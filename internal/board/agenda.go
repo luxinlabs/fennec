@@ -5,61 +5,30 @@ import (
 )
 
 // The owner agent's work sessions (FEN-471, #648, #650, #652, #654).
-// Besides being woken by events, each project's owner agent works its
-// agenda (AGENDA.md: Goal, Recently done, Now, Next, Later; FEN-484) around the
-// clock, at a pace set by how much of the subscriptions' allowance is
-// left: it picks the next thing most worth moving, does it, and keeps the
-// agenda up to date.
+// Besides being woken by events, each project's owner agent runs periodic
+// work sessions paced by subscription allowance, reading open threads and
+// recent channel history to pick the next work worth moving.
 //
 // The sessions' state is the "agenda" section of watcher-ledger.json,
 // under the ledger's lock (like the demand review's).
 
-// AgendaName is the work sessions' name among the triggers.
+// AgendaName is the work sessions' persisted name among the triggers.
 const AgendaName = "agenda"
 
-// ProposeAgenda is an agenda card (WatcherProposal.Agenda): the person's
-// one light way to align the owner agent's priorities (#659).
+// ProposeAgenda is the legacy agenda proposal action hidden by withoutAgendaEvents.
 const ProposeAgenda = "agenda"
 
-// Agenda card kinds.
-const (
-	// AgendaCardWeek: once a week, what moved and what is planned.
-	AgendaCardWeek = "week"
-	// AgendaCardAlign: whenever progress calls for it (a milestone reached,
-	// a Focus done or stuck, the direction looking wrong): the next
-	// milestone or a change of priorities, for the person's yes (#659).
-	AgendaCardAlign = "align"
-)
-
-// AgendaAlignName (FEN-475) is the agenda alignment's name among the
-// triggers: when the agenda is empty, thin or long unconfirmed, it wakes the
-// owner agent to ask the person what the project should be measured by,
-// with its own recommendation, on an alignment card.
+// AgendaAlignName is the retired alignment trigger name filtered from legacy feeds.
 const AgendaAlignName = "agenda-align"
 
-// AgendaTopicMetrics marks an alignment card that asks for the project's
-// north-star metrics (FEN-475): its list is the recommended metrics.
-const AgendaTopicMetrics = "metrics"
-
-// AgendaWeek is an agenda card's content.
+// AgendaWeek is the legacy agenda proposal payload hidden by withoutAgendaEvents.
 type AgendaWeek struct {
-	// Kind is AgendaCardWeek (the default) or AgendaCardAlign.
-	Kind string `json:"kind,omitempty"`
-	// Topic is AgendaTopicMetrics on an alignment card asking for the
-	// project's metrics (FEN-475), else empty.
-	Topic string `json:"topic,omitempty"`
-	// Direction is, on a metrics card for an agenda with none yet, the
-	// Direction the owner agent drafted for the person to confirm
-	// (FEN-475, #691).
+	Kind      string   `json:"kind,omitempty"`
+	Topic     string   `json:"topic,omitempty"`
 	Direction []string `json:"direction,omitempty"`
-	// Week is the ISO week it was posted in, e.g. "2026-W49", in the
-	// person's zone.
-	Week string `json:"week"`
-	// Done is what moved (last week, or since the last alignment), Plan
-	// what is planned or proposed next: one short line each, in the
-	// person's language.
-	Done []string `json:"done,omitempty"`
-	Plan []string `json:"plan,omitempty"`
+	Week      string   `json:"week"`
+	Done      []string `json:"done,omitempty"`
+	Plan      []string `json:"plan,omitempty"`
 }
 
 // AgendaSession is one work session: when, why it started, and whether
@@ -89,13 +58,7 @@ type AgendaBook struct {
 	// one does.
 	Last     time.Time       `json:"last,omitzero"`
 	Woke     time.Time       `json:"woke,omitzero"`
-	Aligned  time.Time       `json:"aligned,omitzero"`
 	Sessions []AgendaSession `json:"sessions,omitempty"`
-	// Reformat is when a session last asked the owner agent to rewrite an
-	// agenda not yet in the format (FEN-484), so it asks at most daily.
-	Reformat        time.Time `json:"reformat,omitzero"`
-	Reviewed        string    `json:"reviewed,omitempty"`
-	ReviewRequested string    `json:"review_requested,omitempty"`
 	// Onboarded is when the new-project onboarding wake was sent (FEN-727),
 	// and OnboardAnswered when the person submitted the onboarding form.
 	Onboarded       time.Time `json:"onboarded,omitzero"`
@@ -106,7 +69,7 @@ type AgendaBook struct {
 // (FEN-1383): the newest channel message that is neither the owner agent's
 // nor a work session's own wake (the person's messages, thread events and
 // trigger fires), a digest of every thread's status and whether it stalled,
-// and a digest of the knowledge notes' file stats (AGENDA.md included).
+// and a digest of the knowledge notes' file stats.
 type AgendaPatrol struct {
 	Message   int    `json:"message"`
 	Threads   string `json:"threads"`

@@ -613,7 +613,7 @@ func (r Runner) firstPromptIn(project string, c board.MainChannel, taken []board
 	boardText := r.boardContext(project)
 	// FEN-449: the person's taste and the project's agenda (FEN-470) come first: they
 	// change least.
-	b.WriteString("# The person's taste (in all projects, then this project's) and your agenda for the project (fixed knowledge notes; keep them up to date with the knowledge tool)\n\n")
+	b.WriteString("# The person's taste (in all projects, then this project's; fixed knowledge notes; keep them up to date with the knowledge tool)\n\n")
 	b.WriteString(r.knowledgeContext(project))
 	b.WriteString("\n")
 	if r.Strategy.OldPrefix {
@@ -722,7 +722,7 @@ func (r Runner) nextPrompt(project string, o *ownerSession, c board.MainChannel,
 		}
 	}
 	if know := r.knowledgeDelta(project, o.knowledge); know != "" {
-		b.WriteString("\n# The person's taste or the project's agenda changed since your last turn; only changed notes follow, replacing their earlier versions. Other notes still apply.\n\n")
+		b.WriteString("\n# The person's taste changed since your last turn; only changed notes follow, replacing their earlier versions. Other notes still apply.\n\n")
 		b.WriteString(know)
 	}
 	b.WriteString("\n# Board changes since your last turn\n\n")

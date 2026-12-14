@@ -1,9 +1,6 @@
 package owner
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,21 +8,10 @@ import (
 	"fennec/internal/board"
 )
 
-// withAgenda writes the agenda note (AGENDA.md, or GOAL.md before FEN-470).
-func withAgenda(t *testing.T, s board.Store, p board.Project, body string) {
+// withAgenda seeds a project message so the project has activity for work-session tests.
+func withAgenda(t *testing.T, s board.Store, p board.Project, _ string) {
 	t.Helper()
-	dir := s.KnowledgePath(p.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	doc := "---\ntype: Agenda\ntitle: AGENDA.md\n---\n\n" + body
-	if err := os.WriteFile(filepath.Join(dir, agendaDoc()+".md"), []byte(doc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ChangeAgenda(p.ID, func(agenda *board.AgendaBook) error {
-		agenda.Reviewed = board.AgendaReviewRevision(body)
-		return nil
-	}); err != nil {
+	if _, err := s.PostMain(p.ID, "jordanlee", "seed project activity", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -152,12 +138,6 @@ func TestWindowLevel(t *testing.T) {
 	}
 }
 
-func TestAgendaCandidatesChinese(t *testing.T) {
-	if got := agendaCandidates("## 现在\n- [ ] 已派发 (NR-1)\n## 接下来\n- [ ] 新里程碑"); got != 1 {
-		t.Fatalf("candidates = %d", got)
-	}
-}
-
 // The pace follows the quota: hourly when plenty, every 3 h when normal,
 // tick runs the work sessions at the test clock's time.
 func tick(r Runner, p board.Project, now time.Time) { r.tickAgenda(now, []string{p.ID}) }
@@ -258,16 +238,12 @@ func TestWorkSessionFollowsChanges(t *testing.T) {
 func TestAgendaPrompt(t *testing.T) {
 	r, s, p, _, _ := agendaRunner(t, QuotaTight)
 	sys := r.systemPrompt(p.ID)
-	for _, action := range []string{"week", "align", "cycle", "metrics"} {
-		if strings.Contains(sys, "agenda action="+action) {
-			t.Fatalf("prompt still requests removed action %s", action)
-		}
-		tools := Tools{Store: s, Project: p.ID}
-		if _, err := tools.agenda(json.RawMessage(`{"action":"` + action + `"}`)); err == nil {
-			t.Fatalf("removed action %s accepted", action)
+	for _, removed := range []string{"AGENDA.md", "Goals / Working / Next", "agenda action=", "Roadmap"} {
+		if strings.Contains(sys, removed) {
+			t.Fatalf("prompt still mentions removed %q", removed)
 		}
 	}
-	for _, want := range []string{"Your agenda: AGENDA.md", "Goals / Working / Next", "Self-acceptance", "Quota:", "tight: necessary repairs", "Review, decisions and credentials", "Promote Next items into Working"} {
+	for _, want := range []string{"Work sessions:", "Self-acceptance", "Quota:", "tight: necessary repairs", "Review, decisions and credentials"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}

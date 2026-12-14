@@ -88,11 +88,6 @@ func checkout(repos, repository string) string {
 	return dir
 }
 
-// agendaEmpty reports whether AGENDA.md has no entries.
-func (r Runner) agendaEmpty(project string) bool {
-	return r.agendaText(project) == ""
-}
-
 // hasChannelMessages reports whether the channel already has any visible message.
 func (r Runner) hasChannelMessages(project string) bool {
 	c, err := r.Store.Main(project)
@@ -107,15 +102,13 @@ func (r Runner) hasChannelMessages(project string) bool {
 	return false
 }
 
-// onboardIfDue handles brand-new empty projects (FEN-727): instead of asking
-// for north-star metrics on an empty project, it sends an immediate onboarding
-// wake so the owner agent greets the person and offers a multi-select form of
-// concrete work to take on first. While the project stays empty (no activity
-// and empty agenda), Roadmap metrics alignment is suppressed.
+// onboardIfDue handles brand-new empty projects (FEN-727): it sends an
+// immediate onboarding wake so the owner agent greets the person and offers a
+// form of concrete work to take on first.
 const onboardWindow = 24 * time.Hour
 
 func (r Runner) onboardIfDue(project string, a board.AgendaBook, now time.Time) (bool, time.Time, error) {
-	if r.hasActivity(project) || !r.agendaEmpty(project) {
+	if r.hasActivity(project) {
 		return false, time.Time{}, nil
 	}
 	if a.Onboarded.IsZero() && !r.hasChannelMessages(project) {
@@ -168,6 +161,17 @@ func (r Runner) personName(p board.Project) string {
 	return best
 }
 
+func containsHan(texts ...string) bool {
+	for _, s := range texts {
+		for _, r := range s {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // personLang returns the person's language for onboarding: the client UI
 // language recorded on project creation, else inferred from the project text
 // or global TASTE.md, falling back to English.
@@ -175,10 +179,10 @@ func (r Runner) personLang(p board.Project) string {
 	if lang := strings.TrimSpace(p.Language); lang != "" {
 		return lang
 	}
-	if board.AgendaLang(p.Name, p.Description) == "zh" {
+	if containsHan(p.Name, p.Description) {
 		return "zh-CN"
 	}
-	if _, raw, err := r.Store.KnowledgeDoc(p.ID, board.GlobalTasteDoc); err == nil && board.AgendaLang(raw) == "zh" {
+	if _, raw, err := r.Store.KnowledgeDoc(p.ID, board.GlobalTasteDoc); err == nil && containsHan(raw) {
 		return "zh-CN"
 	}
 	return "en-US"

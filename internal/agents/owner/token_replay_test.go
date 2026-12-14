@@ -145,7 +145,7 @@ func TestOwnerKnowledgeDeltaReplay(t *testing.T) {
 	}
 	store := board.Store{Home: home, Role: "cloud"}
 	runner := Runner{Store: store}
-	for _, id := range []string{board.GlobalTasteDoc, board.TasteDoc, board.AgendaDoc} {
+	for _, id := range []string{board.GlobalTasteDoc, board.TasteDoc} {
 		before := runner.knowledgeDocuments(project)
 		if _, _, err := store.EditKnowledge(project, board.KnowledgeEdit{ID: id, Action: board.KnowledgeAppend, Section: "Measurement", Text: "- Delta measurement fixture", Why: "isolated FEN-525 replay"}); err != nil {
 			t.Fatal(err)

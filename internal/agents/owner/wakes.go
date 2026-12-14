@@ -178,8 +178,6 @@ func (w *wakeTracker) noteTool(name string, raw []byte, out string, err error) {
 		_ = json.Unmarshal(raw, &in)
 		if in.Action == "write" || in.Action == "edit" || in.Action == "delete" {
 			switch strings.ToUpper(in.Name) {
-			case "AGENDA.MD", "AGENDA":
-				w.addSummary("Updated Roadmap")
 			case "TASTE.MD", "TASTE":
 				w.addSummary("Updated Taste")
 			default:

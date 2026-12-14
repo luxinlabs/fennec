@@ -45,7 +45,6 @@ var fixtures = map[string]string{
 	"docs/agent-text-audit/probes/title_probe_test.go.txt": "the FEN-888 long Chinese failure line the title probe files",
 	"scripts/tests/session-status.cjs":                     "Unicode user-authored session titles",
 	"scripts/tests/terminal-bridge.cjs":                    "UTF-8 split across terminal frames",
-	"internal/board/agenda_format.go":                      "the agenda's section titles in Chinese, which it writes and reads (FEN-484)",
 	"internal/agents/owner/prompt.go":                      "Existing localized examples moved from the owner system prompt (FEN-525)",
 	"desktop/src/mermaid.rs":                               "Chinese diagram labels in rendering tests (FEN-396)",
 	"internal/proptest/proptest.go":                        "multilingual and multibyte pieces for generated property-test input",
