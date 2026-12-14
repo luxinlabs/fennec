@@ -203,13 +203,13 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 		http.Error(writer, "browser origins are not accepted", http.StatusForbidden)
 		return
 	}
-	upgrader := websocket.Upgrader{HandshakeTimeout: 10 * time.Second}
+	upgrader := websocket.Upgrader{HandshakeTimeout: 10 * time.Second, EnableCompression: true}
 	conn, err := upgrader.Upgrade(writer, request, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-	conn.SetReadLimit(12 << 20)
+	conn.SetReadLimit(linkMessageLimit)
 	conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 	connection := &peer{conn: conn, done: make(chan struct{}), attached: map[string]uint64{}, address: request.RemoteAddr}
 	var requests sync.WaitGroup
@@ -230,7 +230,7 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 		}
 	}()
 	var hello Message
-	if conn.ReadJSON(&hello) != nil || hello.Version != 1 || hello.Type != "auth.begin" {
+	if readLinkJSON(conn, &hello) != nil || hello.Version != 1 || hello.Type != "auth.begin" {
 		return
 	}
 	var begin struct {
@@ -257,7 +257,7 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 		return
 	}
 	var final Message
-	if conn.ReadJSON(&final) != nil || final.Type != "auth.final" {
+	if readLinkJSON(conn, &final) != nil || final.Type != "auth.final" {
 		return
 	}
 	var proof struct {
@@ -296,7 +296,7 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 	slots := make(chan struct{}, 32)
 	for {
 		var raw json.RawMessage
-		if conn.ReadJSON(&raw) != nil {
+		if readLinkJSON(conn, &raw) != nil {
 			return
 		}
 		message, standard, decodeErr := decodeRequest(raw, connection.workspace)

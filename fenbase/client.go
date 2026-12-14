@@ -8,7 +8,9 @@ import (
 	"fennec/internal/agentservice"
 	"fennec/internal/control"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,19 +41,46 @@ func Dial(ctx context.Context, uri ConnectionURI) (*Client, error) {
 	return DialWithDialer(ctx, uri, nil)
 }
 
+// linkMessageLimit bounds one message of the link, on the wire and decoded.
+const linkMessageLimit = 12 << 20
+
+// readLinkJSON reads one message. The connection's read limit counts the
+// bytes on the wire; with compression a small frame can decode to far more,
+// so the decoded size is bounded here as well.
+func readLinkJSON(conn *websocket.Conn, value any) error {
+	_, reader, err := conn.NextReader()
+	if err != nil {
+		return err
+	}
+	limited := &io.LimitedReader{R: reader, N: linkMessageLimit + 1}
+	err = json.NewDecoder(limited).Decode(value)
+	if limited.N <= 0 {
+		return websocket.ErrReadLimit
+	}
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
+}
+
 func DialWithDialer(ctx context.Context, uri ConnectionURI, netDial func(ctx context.Context, network, addr string) (net.Conn, error)) (*Client, error) {
-	dialer := websocket.DefaultDialer
+	// Messages are compressed when the server agrees (FEN-1395): a session
+	// launch answers with about 60 KB of JSON, and on a connection that was
+	// idle TCP delivers that in three flights. Over the SSH gateway that is
+	// two extra round trips, about 450 ms; compressed it fits in the first.
+	dialer := &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 45 * time.Second, EnableCompression: true}
 	if netDial != nil {
 		dialer = &websocket.Dialer{
-			NetDialContext:   netDial,
-			HandshakeTimeout: 20 * time.Second,
+			NetDialContext:    netDial,
+			HandshakeTimeout:  20 * time.Second,
+			EnableCompression: true,
 		}
 	}
 	conn, _, err := dialer.DialContext(ctx, uri.Endpoint, nil)
 	if err != nil {
 		return nil, errors.New("connection failed")
 	}
-	conn.SetReadLimit(12 << 20)
+	conn.SetReadLimit(linkMessageLimit)
 	conn.SetReadDeadline(time.Now().Add(20 * time.Second))
 	first := "n=" + strings.ReplaceAll(strings.ReplaceAll(uri.Username, "=", "=3D"), ",", "=2C") + ",r=" + randomToken()
 	if err = conn.WriteJSON(Message{Version: 1, Type: "auth.begin", Data: payload(map[string]string{"username": uri.Username, "workspace": uri.Workspace, "first": first, "protocol": "control/1"})}); err != nil {
@@ -59,7 +88,7 @@ func DialWithDialer(ctx context.Context, uri ConnectionURI, netDial func(ctx con
 		return nil, err
 	}
 	var response Message
-	if err = conn.ReadJSON(&response); err != nil {
+	if err = readLinkJSON(conn, &response); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -83,7 +112,7 @@ func DialWithDialer(ctx context.Context, uri ConnectionURI, netDial func(ctx con
 		conn.Close()
 		return nil, err
 	}
-	if err = conn.ReadJSON(&response); err != nil {
+	if err = readLinkJSON(conn, &response); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -116,7 +145,7 @@ func (client *Client) read() {
 	defer client.conn.Close()
 	for {
 		var raw json.RawMessage
-		if client.conn.ReadJSON(&raw) != nil {
+		if readLinkJSON(client.conn, &raw) != nil {
 			return
 		}
 		var header struct {
