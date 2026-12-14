@@ -985,6 +985,11 @@ impl FennecWindow {
         let query = query.trim().to_lowercase();
         let rows: Vec<AnyElement> = sessions::other_sessions(&self.sessions)
             .into_iter()
+            .filter(|s| {
+                let key = s.address.strip_prefix("local:").unwrap_or(&s.address);
+                let duplicate = self.activity[key]["session_duplicate_of"].as_str();
+                !duplicate.is_some_and(|target| self.sessions.iter().any(|cloud| cloud.address == target))
+            })
             .map(|s| (s, self.other_row_face(s).0))
             .filter(|(s, title)| {
                 query.is_empty()

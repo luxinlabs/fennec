@@ -92,7 +92,11 @@ func TestSessionListNamesAgySessionsFromItsIndex(t *testing.T) {
 		return json.RawMessage(`{"terminals":[
 			{"address":"a","state":"live","title":"","cwd":"/root/.fen/great-gum","status":{"app":"antigravity"},"labels":{"fennec.agent":"agy","fennec.session":"great-gum"}},
 			{"address":"b","state":"live","title":"Own title","cwd":"/root/.fen/great-gum","status":{"app":"antigravity"},"labels":{"fennec.agent":"agy"}},
-			{"address":"c","state":"live","title":"","cwd":"/root/.fen/great-gum","status":{"app":"codex"},"labels":{"fennec.agent":"codex"}}]}`), nil
+			{"address":"c","state":"live","title":"","cwd":"/root/.fen/great-gum","status":{"app":"codex"},"labels":{"fennec.agent":"codex"}},
+            {"address":"d","state":"live","title":"great-gum","cwd":"/root/.fen/great-gum","labels":{"fennec.agent":"agy","fennec.session":"great-gum"}},
+            {"address":"e","state":"live","title":"cd /Users/example/runta-works && agy","cwd":"/root/.fen/great-gum","labels":{"fennec.agent":"agy"}},
+            {"address":"f","state":"live","title":"cd /Users/example/runta-works && codex","cwd":"/root/.fen/great-gum","labels":{"fennec.agent":"codex"}},
+            {"address":"g","state":"live","title":"random-name","cwd":"/no-conversation-yet","labels":{"fennec.agent":"agy","fennec.session":"random-name"}}]}`), nil
 	}}
 	output, err := r.List(context.Background())
 	if err != nil {
@@ -103,6 +107,14 @@ func TestSessionListNamesAgySessionsFromItsIndex(t *testing.T) {
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatal(err)
+	}
+	if len(result.Terminals) != 7 {
+		t.Fatalf("independent sessions sharing a directory were merged: %d", len(result.Terminals))
+	}
+	for i, want := range map[int]string{3: "General Greeting", 4: "General Greeting", 5: "cd /Users/example/runta-works && codex", 6: "Untitled session"} {
+		if result.Terminals[i]["title"] != want {
+			t.Fatalf("row %d title = %v, want %s", i, result.Terminals[i]["title"], want)
+		}
 	}
 	if got := []any{result.Terminals[0]["title"], result.Terminals[1]["title"], result.Terminals[2]["title"]}; got[0] != "General Greeting" || got[1] != "Own title" || got[2] != "" {
 		t.Fatal(got)

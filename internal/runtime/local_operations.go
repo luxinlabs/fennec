@@ -147,8 +147,11 @@ func (r *LocalRuntime) List(ctx context.Context) (json.RawMessage, error) {
 					identity = []string{session, address}
 				}
 				title, _ := row["title"].(string)
-				if named, err := agylog.Title(r.Home, cwd, identity...); err == nil && named != "" && strings.TrimSpace(title) == "" {
-					row["title"] = named
+				if agyPlaceholderTitle(row, title) {
+					row["title"] = "Untitled session"
+					if named, err := agylog.Title(r.Home, cwd, identity...); err == nil && named != "" {
+						row["title"] = named
+					}
 				}
 			}
 		}
@@ -197,4 +200,20 @@ func isAgy(row map[string]any) bool {
 		return true
 	}
 	return row["agent"] == "antigravity" || row["agent"] == "agy"
+}
+
+// Shell launch titles and Fennec's allocated name are placeholders, not agy's
+// conversation title. A preceding `cd` must not block native title enrichment.
+func agyPlaceholderTitle(row map[string]any, title string) bool {
+	title = strings.TrimSpace(title)
+	if title == "" || title == "Untitled session" || strings.HasPrefix(title, "cd ") || strings.HasPrefix(title, "cd\t") {
+		return true
+	}
+	if name, _ := row["name"].(string); name != "" && title == name {
+		return true
+	}
+	if labels, ok := row["labels"].(map[string]any); ok {
+		return title == labels["fennec.session"]
+	}
+	return false
 }

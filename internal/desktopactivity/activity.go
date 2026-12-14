@@ -61,10 +61,11 @@ type Input struct {
 	Previous      map[string]Memory `json:"previous"`
 }
 type Presentation struct {
-	GroupState string  `json:"group_state"`
-	Program    Program `json:"program"`
-	State      string  `json:"state"`
-	Group      string  `json:"group"`
+	SessionDuplicateOf string  `json:"session_duplicate_of,omitempty"`
+	GroupState         string  `json:"group_state"`
+	Program            Program `json:"program"`
+	State              string  `json:"state"`
+	Group              string  `json:"group"`
 }
 type Alert struct {
 	Address string `json:"address"`
@@ -190,6 +191,19 @@ func Update(in Input) Output {
 		}
 		p := Resolve(t.Status.App, argv)
 		out.Terminals[addr] = Presentation{Program: p, State: state, Group: g, GroupState: state}
+		// A local agy terminal can be the transport for this exact cloud
+		// session. Keep its tab and attention state, but show only the cloud
+		// entry, whose title comes from the native conversation index. Never
+		// infer identity from a directory or title, or trust a stale shell label.
+		if t.Source != "cloud" && p.Key == "antigravity" {
+			if id := t.Labels["fennec.attached"]; id != "" {
+				if target, ok := records[sessions["cloud\x00"+id]]; ok && (target.Labels["fennec.agent"] == "agy" || target.Status.App == "antigravity" || target.Status.App == "agy") {
+					presentation := out.Terminals[addr]
+					presentation.SessionDuplicateOf = target.Address
+					out.Terminals[addr] = presentation
+				}
+			}
+		}
 		out.Previous[addr] = m
 		quiet := false
 		for _, prefix := range in.QuietPrefixes {
