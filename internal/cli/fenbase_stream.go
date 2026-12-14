@@ -319,6 +319,7 @@ func (h *fenbaseControl) prepareLaunches(runCtx context.Context, link *fenbaseli
 	for name, preference := range preferences {
 		h.agentLocations[runtimeID+"\x00"+name] = preference.Location
 	}
+	h.agentLocations[runtimeID+"\x00"] = ""
 	h.mu.Unlock()
 }
 

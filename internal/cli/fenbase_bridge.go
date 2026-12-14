@@ -45,6 +45,11 @@ func (h *fenbaseControl) agentLocation(runtimeID, name string) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	location, known := h.agentLocations[runtimeID+"\x00"+name]
+	if !known {
+		// The server lists only the agents whose location was chosen; once
+		// its whole answer was read, the others run where it runs them.
+		_, known = h.agentLocations[runtimeID+"\x00"]
+	}
 	return location, known
 }
 
