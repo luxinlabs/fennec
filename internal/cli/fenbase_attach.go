@@ -100,7 +100,7 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 		return errors.New("event cursors require --json; native TUI attach restores the session itself")
 	}
 	if !*jsonOutput {
-		return fenbaseNativeAttach(ctx, link, home, session, input, output)
+		return fenbaseNativeAttach(ctx, link, home, settings.Context, session, input, output)
 	}
 	diagnostics := output
 	if *jsonOutput {
