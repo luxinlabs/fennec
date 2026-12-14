@@ -548,7 +548,7 @@ func (host *Host) read(reader io.Reader, stderr bool) {
 		if message["id"] == "new" && message["error"] != nil && host.retryCodexThread(message["error"]) {
 			continue
 		}
-		if (message["id"] == "init" || message["id"] == "new") && message["error"] != nil {
+		if (message["id"] == "init" || message["id"] == "new" || message["id"] == "native-ready") && message["error"] != nil {
 			detail := string(payload(message["error"]))
 			detail = host.redact(detail)
 			host.server.Store.AppendEvent(host.session, "session.error", map[string]string{"message": detail})
@@ -590,12 +590,26 @@ func (host *Host) read(reader io.Reader, stderr bool) {
 			if remote == "" && !host.freshThread {
 				remote = host.session.NativeID
 			}
-			if remote != "" {
+			if remote != "" && host.protocol == "codex" && (host.session.NativeID == "" || host.freshThread) {
+				// Naming checkpoints an empty native thread without making a
+				// model request. A second client can then resume it before the
+				// first prompt; otherwise Codex has no rollout to resume yet.
+				host.mu.Lock()
+				host.remote = remote
+				host.mu.Unlock()
+				host.write(map[string]any{"id": "native-ready", "method": "thread/name/set", "params": map[string]string{"threadId": remote, "name": host.session.ID}})
+			} else if remote != "" {
 				host.markReady(remote)
 			}
 			if remote != "" && host.protocol == "zcode" {
 				host.write(map[string]any{"id": "subscribe", "method": "session/subscribe", "params": map[string]any{"sessionId": remote, "deliveryKind": "desktop-continuous"}})
 			}
+		}
+		if message["id"] == "native-ready" && message["error"] == nil {
+			host.mu.Lock()
+			remote := host.remote
+			host.mu.Unlock()
+			host.markReady(remote)
 		}
 		if host.protocol == "claude" && message["type"] == "control_response" {
 			host.markReady(host.session.NativeID)
