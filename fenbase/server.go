@@ -37,10 +37,6 @@ type Config struct {
 	MaxJobsPerUser   int                      `json:"max_jobs_per_user,omitempty"`
 	Lifecycle        LifecycleConfig          `json:"lifecycle,omitempty"`
 	SSHHosts         []SSHHost                `json:"ssh_hosts,omitempty"`
-	// DisableSpareRuntimes turns off preparing the next native Codex launch
-	// ahead of its request (FEN-1395), which keeps one idle runtime per
-	// person and workspace that launched one.
-	DisableSpareRuntimes bool `json:"disable_spare_runtimes,omitempty"`
 }
 type Message struct {
 	Version   int             `json:"v"`
@@ -110,14 +106,9 @@ type Server struct {
 
 	// notifyMu guards notifyClosed and notifyWG.Add so Close can wait for
 	// every push notification goroutine before the store is closed.
-	// spares are the runtimes prepared ahead of the next launch, by owner,
-	// workspace and agent (FEN-1395).
-	spareMu        sync.Mutex
-	spares         map[string]*spareRuntime
-	sparePreparing map[string]bool
-	notifyMu       sync.Mutex
-	notifyClosed   bool
-	notifyWG       sync.WaitGroup
+	notifyMu     sync.Mutex
+	notifyClosed bool
+	notifyWG     sync.WaitGroup
 }
 
 func NewServer(store *Store, config Config) *Server {
@@ -132,7 +123,6 @@ func (server *Server) Start(ctx context.Context) {
 	}
 	ctx, server.backgroundCancel = context.WithCancel(ctx)
 	runtimeinfo.StartMetricsSampler(ctx)
-	server.removeStaleSpares()
 	server.recoverExecutions()
 	server.backgroundWG.Add(1)
 	go func() { defer server.backgroundWG.Done(); server.maintainLeases(ctx) }()
@@ -426,7 +416,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	case "ping":
 		return map[string]string{"protocol": "fenbase/1"}, nil
 	case "api.methods":
-		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.launch", "session.prepare", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
+		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.launch", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
 		methods = append(methods, "session.tui.prepare", "session.tui.open", "session.tui.read", "session.tui.write", "session.tui.close", "session.tui.resize")
 		methods = append(methods, panelMethods...)
 		methods = append(methods, operationsBoardMethods...)
@@ -438,7 +428,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "prepare_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":
@@ -615,7 +605,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	case "session.list", "sessions.list":
 		sessions := []Session{}
 		for _, session := range state.Sessions {
-			if session.Workspace == workspace.ID && !session.Spare {
+			if session.Workspace == workspace.ID {
 				sessions = append(sessions, session)
 			}
 		}
@@ -623,15 +613,6 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return server.clientSessionListing(sessions), nil
 		}
 		return sessions, nil
-	case "session.prepare":
-		// FEN-1395: a client that shows this workspace's sessions says a
-		// launch may follow. The runtime is prepared ahead as after a launch,
-		// so the first launch after a server start is as fast as the next.
-		eligible := spareEligible(input.Harness, input.TUI, "", "", "", "", input.NativeUI)
-		if eligible {
-			server.prepareSpare(connection, current, workspace, input.Harness, input.Preflight)
-		}
-		return map[string]any{"preparing": eligible && !server.Config.DisableSpareRuntimes}, nil
 	case "session.create", "session.launch":
 		// FEN-1388: request_id makes creation idempotent. A caller that
 		// cannot tell whether its request arrived repeats it with the same
@@ -643,13 +624,6 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return nil, errors.New("session.launch starts sessions on the server; a local session is started on its computer")
 		}
 		session, found := createdByRequest(state, workspace.ID, current.ID, input.Request)
-		// A launch a prepared runtime can serve takes it instead of starting
-		// one (FEN-1395).
-		spare := message.Type == "session.launch" && spareEligible(input.Harness, input.TUI, input.Model, input.Project, input.Location, input.Host, input.NativeUI)
-		var prepared map[string]any
-		if !found && spare {
-			session, prepared, found = server.claimSpare(connection, current, workspace, input.Harness, input.Request, input.Preflight)
-		}
 		if !found {
 			var err error
 			session, err = server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
@@ -685,9 +659,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return nil, errors.New("session owner required to use its provider account")
 		}
 		launched := map[string]any{}
-		if prepared != nil {
-			launched["tui"] = prepared
-		} else if input.TUI != "" {
+		if input.TUI != "" {
 			opened, err := server.openNative(connection, session, nativeOpenOptions{Ensure: true, Only: input.TUI, Preflight: input.Preflight})
 			if err != nil {
 				return nil, err
@@ -700,9 +672,6 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			session = current
 		}
 		launched["session"] = session
-		if spare {
-			server.prepareSpare(connection, current, workspace, input.Harness, input.Preflight)
-		}
 		return launched, nil
 	case "worker.attach":
 		return server.addWorker(connection, workspace, input.Name, input.Capabilities...)

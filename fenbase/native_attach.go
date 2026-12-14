@@ -208,99 +208,77 @@ func (server *Server) openNative(connection *peer, session Session, options nati
 	if full {
 		return nil, errors.New("too many native attachments")
 	}
+	register := func(attachment *nativeAttachment) (string, error) {
+		connection.mu.Lock()
+		defer connection.mu.Unlock()
+		if len(connection.native) >= nativeAttachmentLimit {
+			return "", errors.New("too many native attachments")
+		}
+		host.mu.Lock()
+		host.nativeClients++
+		host.mu.Unlock()
+		id := randomToken()
+		if connection.native == nil {
+			connection.native = map[string]*nativeAttachment{}
+		}
+		connection.native[id] = attachment
+		return id, nil
+	}
 	if terminalHost != nil {
 		terminal, err := terminalHost.attach()
 		if err != nil {
 			return nil, err
 		}
 		attachment := &nativeAttachment{terminal: terminal, host: host, done: make(chan struct{})}
-		host.mu.Lock()
-		host.nativeClients++
-		host.mu.Unlock()
-		id, err := connection.adoptNative(attachment)
+		id, err := register(attachment)
 		if err != nil {
+			terminal.stop()
 			return nil, err
 		}
 		return map[string]any{"attachment": id, "agent": session.Harness, "ui": "terminal", "ensured": options.Ensure}, nil
 	}
 	readyAfter := time.Since(began)
-	attachment, err := newNativeAttachment(host, socket)
+	stream, err := dialNativeSocket(socket, host.command.Process.Pid, time.Second)
 	if err != nil {
 		return nil, err
 	}
+	attachment := &nativeAttachment{stream: stream, host: host, messages: make(chan json.RawMessage, 256), done: make(chan struct{})}
 	result := map[string]any{"thread_id": thread, "agent": session.Harness, "ensured": options.Ensure}
 	// Where the server spent the request, for attributing a slow launch.
 	result["ready_ms"], result["connect_ms"] = readyAfter.Milliseconds(), (time.Since(began) - readyAfter).Milliseconds()
 	if len(options.Preflight) > 0 {
 		replay, done, timings, err := attachment.preflight(options.Preflight, thread)
 		if err != nil {
-			attachment.close()
+			stream.Close()
 			return nil, err
 		}
 		result["preflight"], result["preflight_done"], result["preflight_timings"] = replay, done, timings
 	}
-	go attachment.pump()
-	id, err := connection.adoptNative(attachment)
+	id, err := register(attachment)
 	if err != nil {
+		stream.Close()
 		return nil, err
 	}
 	result["attachment"] = id
+	go func() {
+		defer attachment.close()
+		for {
+			_, data, err := stream.conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			select {
+			case attachment.messages <- host.nativeClientMessage(data):
+			case <-attachment.done:
+				return
+			case <-host.done:
+				return
+			case <-connection.done:
+				return
+			}
+		}
+	}()
 	return result, nil
-}
-
-// newNativeAttachment connects a second client to the session's app-server.
-func newNativeAttachment(host *Host, socket string) (*nativeAttachment, error) {
-	stream, err := dialNativeSocket(socket, host.command.Process.Pid, time.Second)
-	if err != nil {
-		return nil, err
-	}
-	host.mu.Lock()
-	host.nativeClients++
-	host.mu.Unlock()
-	return &nativeAttachment{stream: stream, host: host, messages: make(chan json.RawMessage, 256), done: make(chan struct{})}, nil
-}
-
-// pump queues what the app-server sends for the client's reads. Closing the
-// attachment, which its connection does when it ends, stops it.
-func (attachment *nativeAttachment) pump() {
-	defer attachment.close()
-	for {
-		_, data, err := attachment.stream.conn.ReadMessage()
-		if err != nil {
-			return
-		}
-		select {
-		case attachment.messages <- attachment.host.nativeClientMessage(data):
-		case <-attachment.done:
-			return
-		case <-attachment.host.done:
-			return
-		}
-	}
-}
-
-// adoptNative gives an attachment to this connection; a refused one is closed.
-func (connection *peer) adoptNative(attachment *nativeAttachment) (string, error) {
-	connection.mu.Lock()
-	select {
-	case <-connection.done:
-		connection.mu.Unlock()
-		attachment.close()
-		return "", io.EOF
-	default:
-	}
-	if len(connection.native) >= nativeAttachmentLimit {
-		connection.mu.Unlock()
-		attachment.close()
-		return "", errors.New("too many native attachments")
-	}
-	id := randomToken()
-	if connection.native == nil {
-		connection.native = map[string]*nativeAttachment{}
-	}
-	connection.native[id] = attachment
-	connection.mu.Unlock()
-	return id, nil
 }
 
 // nativeThreadOverrides are the fields of a thread request the server never

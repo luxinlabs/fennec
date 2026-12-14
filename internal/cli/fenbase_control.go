@@ -65,8 +65,6 @@ type fenbaseControl struct {
 	listingPayload       []byte
 	listingRuntime       string
 	listingLaunchedUntil time.Time
-	// preparedAt is when each runtime was last asked to prepare a session.
-	preparedAt map[string]time.Time
 }
 
 func fenbaseDisabledFault() error {
@@ -594,6 +592,13 @@ func (h *fenbaseControl) call(ctx context.Context, raw json.RawMessage) (any, er
 			return nil, fault
 		}
 		return nil, &control.Fault{Code: "fenbase_call_failed", Message: err.Error(), Retryable: !fenbaselink.Fatal(err)}
+	}
+	// A session changed through this call is a change to the listing like
+	// one made through sessions.*: without the notice a stopped or deleted
+	// session stayed in the sidebar until something else refreshed it.
+	switch params.Operation {
+	case "session.create", "session.launch", "session.start", "session.stop", "session.delete", "session.archive", "session.unarchive", "session.rename":
+		h.notifyChanged()
 	}
 	return result, nil
 }

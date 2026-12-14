@@ -9,8 +9,11 @@ import (
 	"fennec/internal/control"
 	"fennec/internal/fenbaselink"
 	"fennec/internal/fenbasetui"
+	"fmt"
 	"io"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -38,6 +41,9 @@ type fenbaseBridgeAnswer struct {
 	Thread string `json:"thread_id,omitempty"`
 	Agent  string `json:"agent,omitempty"`
 	UI     string `json:"ui,omitempty"`
+	// Daemon is the process that serves the bridge. The UI's connection
+	// ends with it, and the attach command then opens another.
+	Daemon int `json:"daemon,omitempty"`
 }
 
 // fenbaseNativeApp reports the agents whose native UI runs on this Mac
@@ -46,8 +52,9 @@ func fenbaseNativeApp(name string) bool { return agent.ConfigID(name) == "codex"
 
 func (h *fenbaseControl) rememberStartup(startup fenbasetui.Startup) {
 	path := fenbasetui.StartupPath(h.home)
-	// The stored order is kept while it still covers what the UI asked: the
-	// server prepares the next session's startup for exactly these requests.
+	// The stored startup is kept while it still covers what the UI asked:
+	// the UI leaves out a request or two on some runs, and the fuller one
+	// predicts more of the next startup.
 	if len(startup.Requests) == 0 || fenbasetui.LoadStartup(path).Covers(startup) {
 		return
 	}
@@ -124,7 +131,7 @@ func (h *fenbaseControl) tuiBridge(ctx context.Context, raw json.RawMessage) (an
 		return nil, &control.Fault{Code: "fenbase_context_inactive", Message: "This Fenbase context is not the daemon's connection"}
 	}
 	answer := func(bridge *fenbasetui.Bridge) (any, error) {
-		return fenbaseBridgeAnswer{Socket: bridge.Socket, Thread: bridge.Thread, Agent: bridge.Agent}, nil
+		return fenbaseBridgeAnswer{Socket: bridge.Socket, Thread: bridge.Thread, Agent: bridge.Agent, Daemon: os.Getpid()}, nil
 	}
 	if bridge := h.takeBridge(runtimeID, session); bridge != nil {
 		return answer(bridge)
@@ -228,40 +235,6 @@ func (h *fenbaseControl) readAgentLocation(ctx context.Context, link *fenbaselin
 	return location, nil
 }
 
-// fenbasePrepareEvery is how often a server is asked to keep a session
-// prepared. The server keeps one by itself after every launch; asking covers
-// a server that restarted or whose prepared session aged out.
-const fenbasePrepareEvery = 10 * time.Minute
-
-// prepareFenbase asks the server to prepare the next Codex session while the
-// user looks at this server's sessions, so the first launch is as fast as
-// the following ones (FEN-1395). It never waits and its failure is silent:
-// a launch without a prepared session only takes longer.
-func (h *fenbaseControl) prepareFenbase(runCtx context.Context, link *fenbaselink.Link, runtimeID string) {
-	const harness = "codex"
-	h.mu.Lock()
-	if last, asked := h.preparedAt[runtimeID]; asked && time.Since(last) < fenbasePrepareEvery {
-		h.mu.Unlock()
-		return
-	}
-	if h.preparedAt == nil {
-		h.preparedAt = map[string]time.Time{}
-	}
-	h.preparedAt[runtimeID] = time.Now()
-	h.mu.Unlock()
-	go func() {
-		ctx, cancel := h.operationContext(context.Background(), runCtx, 20*time.Second)
-		defer cancel()
-		// Only for an agent the server hosts: one that runs on this Mac
-		// never uses the server's runtime.
-		if location, err := h.readAgentLocation(ctx, link, runtimeID, harness); err != nil || location == "local" {
-			return
-		}
-		startup := fenbasetui.LoadStartup(fenbasetui.StartupPath(h.home))
-		_ = link.Call(ctx, "session.prepare", "", map[string]any{"harness": harness, "native_ui": true, "tui": "app-server", "preflight": startup.Preflight()}, nil)
-	}()
-}
-
 const fenbaseLaunchedListingFor = 1500 * time.Millisecond
 
 // rememberListing keeps the server's last session listing, so a session this
@@ -328,12 +301,48 @@ func fenbaseDaemonAttach(ctx context.Context, home, contextName, session string,
 	if err != nil {
 		return false, nil
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	var answer fenbaseBridgeAnswer
-	err = (control.Client{Socket: socket}).Call(callCtx, "fenbase.tui.bridge", fenbaseBridgeRequest{Context: contextName, Session: session, ParkedOnly: parkedOnly}, &answer)
-	cancel()
-	if err != nil || answer.Socket == "" || answer.Thread == "" {
+	ask := func(parkedOnly bool) (fenbaseBridgeAnswer, bool) {
+		callCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		defer cancel()
+		var answer fenbaseBridgeAnswer
+		err := (control.Client{Socket: socket}).Call(callCtx, "fenbase.tui.bridge", fenbaseBridgeRequest{Context: contextName, Session: session, ParkedOnly: parkedOnly}, &answer)
+		return answer, err == nil && answer.Socket != "" && answer.Thread != ""
+	}
+	answer, ok := ask(parkedOnly)
+	if !ok {
 		return false, nil
 	}
-	return true, runFenbaseCodexUI(ctx, home, contextName, session, answer.Socket, answer.Thread, input, output)
+	for {
+		err = runFenbaseCodexUI(ctx, home, contextName, session, answer.Socket, answer.Thread, input, output)
+		// The UI also ends when the daemon that carried its connection is
+		// replaced, which every update does. The session is still running on
+		// the server, so the UI is opened again instead of dropping the user
+		// to the shell.
+		if ctx.Err() != nil || answer.Daemon == 0 || fenbaseProcessAlive(answer.Daemon) {
+			return true, err
+		}
+		fmt.Fprintln(os.Stderr, "Fennec was updated; reconnecting to the session...")
+		reconnected := false
+		for deadline := time.Now().Add(fenbaseReconnectFor); time.Now().Before(deadline) && ctx.Err() == nil; {
+			if answer, reconnected = ask(false); reconnected {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		if !reconnected {
+			return true, err
+		}
+	}
+}
+
+// fenbaseReconnectFor is how long an attach waits for a replaced daemon to
+// connect to the server again.
+const fenbaseReconnectFor = 45 * time.Second
+
+func fenbaseProcessAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }

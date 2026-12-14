@@ -296,10 +296,6 @@ func (server *Server) AdminStatus() AdminStatus {
 		if host.pid > 0 {
 			item.Processes, item.CPUPercent, item.RSS = family(host.pid)
 		}
-		if session.Spare {
-			// Prepared ahead for the next launch; shown for what it uses.
-			item.State = "standby"
-		}
 		status.Active = append(status.Active, item)
 	}
 	sort.Slice(status.Active, func(i, j int) bool {
@@ -315,7 +311,7 @@ func (server *Server) AdminStatus() AdminStatus {
 		perWorkspace[id] = &AdminWorkspaceUse{ID: id, Name: workspace.Name, Owner: userName(workspace.Owner), Files: usage.workspaces[id], State: usage.sessionSum[id]}
 	}
 	for _, session := range state.Sessions {
-		if use := perWorkspace[session.Workspace]; use != nil && !session.Spare {
+		if use := perWorkspace[session.Workspace]; use != nil {
 			use.Sessions++
 		}
 	}
