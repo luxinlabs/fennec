@@ -271,6 +271,9 @@ and field and how long they are kept; turn it off in Settings or with
 
 [Report a bug or share an idea](https://github.com/runta-dev/fennec/issues).
 
+External contributions are accepted through Issues only. Pull requests are
+restricted to repository collaborators. See [Contributing](CONTRIBUTING.md).
+
 ## License
 
 Fennec source code is licensed under the [Apache License 2.0](LICENSE).
