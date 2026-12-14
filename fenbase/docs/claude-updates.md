@@ -39,6 +39,7 @@ flock -w 180 9
 stage=$(mktemp -d "$agent_root/agent-versions/claude-$claude_version.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT HUP INT TERM
 env -i HOME="$service_home" PATH="$node_bin:/usr/local/bin:/usr/bin:/bin" \
+  NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
   NPM_CONFIG_FETCH_TIMEOUT=60000 NPM_CONFIG_FETCH_RETRIES=2 \
   "$node_bin/npm" install --global --no-audit --no-fund --loglevel=error \
   --prefix "$stage" -- "@anthropic-ai/claude-code@$claude_version"
