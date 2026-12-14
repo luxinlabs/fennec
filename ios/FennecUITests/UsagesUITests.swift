@@ -53,7 +53,6 @@ final class UsagesUITests: XCTestCase {
 
         let usages = app.buttons["Usages"]
         XCTAssertTrue(usages.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Roadmap"].exists)
         XCTAssertFalse(app.buttons["Activities"].exists)
         XCTAssertFalse(app.buttons["Workspace settings"].exists)
         XCTAssertFalse(app.buttons["Monitors"].exists)

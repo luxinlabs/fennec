@@ -29,7 +29,6 @@ All benchmarks run against a real-account-scale fixture generated from a copy of
   - `ios.send_to_screen_ms` / `ios.send_to_server_ack_ms`: sending a message to optimistic on-screen render vs server confirmation reconciled.
   - `ios.open_thread_ms`: opening `RequestThreadView` to full thread messages rendered.
   - `ios.scroll_p95_frame_ms`, `ios.scroll_worst_frame_ms`, `ios.scroll_hitch_ratio_pct`: scrolling a long channel (up to 160 rich markdown messages) while `CADisplayLink` measures every frame interval against the 16.7 ms (60 Hz) budget.
-  - `ios.open_roadmap_ms`: opening Roadmap (`AgendaView`).
   - `ios.open_settings_ms`: opening Workspace settings (`WorkspaceSettingsView`).
   - `ios.form_submit_ms`: submitting an inline `MessageFormView` to settled confirmation state.
   - `ios.foreground_refresh_ms`: foreground return `WorkspaceStore.refresh()` to updated home list frame commit.

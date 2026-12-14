@@ -554,14 +554,13 @@ fn subscription_usage_is_a_tab_of_its_own(cx: &mut TestAppContext) {
 }
 
 /// FEN-926 (#4317), FEN-1322: the tabs read Activities, Monitors, Usages, in
-/// one row (no Roadmap tab),
+/// one row,
 /// and the pane opens on Activities.
 #[gpui::test]
 fn the_pane_opens_on_activities_first_of_its_tabs(cx: &mut TestAppContext) {
     let (app, cx) = window(cx);
     cx.update(|_, cx| assert_eq!(app.read(cx).side_tab, super::SideTab::Wakeups));
     assert!(cx.debug_bounds("monitors").is_none(), "not Monitors");
-    assert!(cx.debug_bounds("tab-agenda").is_none(), "no Roadmap tab");
     assert!(cx.debug_bounds("tab-sessions").is_none());
     let tabs = ["tab-wakeups", "tab-monitors", "tab-usage"].map(|id| cx.debug_bounds(id).expect(id));
     for pair in tabs.windows(2) {

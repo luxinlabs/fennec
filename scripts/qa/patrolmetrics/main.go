@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var sceneIDs = []string{"install-onboarding", "first-project-request", "request-lifecycle", "forms-files", "project-history", "settings-language-appearance", "routines-roadmap", "usages-quotas", "network-sleep-recovery", "menubar-computers", "notifications-unread", "keyboard-navigation"}
+var sceneIDs = []string{"install-onboarding", "first-project-request", "request-lifecycle", "forms-files", "project-history", "settings-language-appearance", "usages-quotas", "network-sleep-recovery", "menubar-computers", "notifications-unread", "keyboard-navigation"}
 var threadPattern = regexp.MustCompile(`^FEN-[1-9][0-9]*$`)
 var singapore = time.FixedZone("UTC+8", 8*60*60)
 

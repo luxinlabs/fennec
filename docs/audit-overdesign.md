@@ -8,8 +8,7 @@ and board, Desktop (Rust/GPUI), Menubar (Swift + WebView), iOS and
 `mobile/`, scripts, CI, build, delivery and install chain.
 
 This audit follows FEN-911 and only lists what is still present. Already done
-and not repeated here: OKR and recurring Roadmap cards (FEN-918/919),
-Integrations to `.agent/skills` (FEN-915), legacy thread scheduling
+and not repeated here: Integrations to `.agent/skills` (FEN-915), legacy thread scheduling
 (FEN-931), watcher auto-demotion and regex demand mining (FEN-914), zero-risk
 dead code (FEN-913), QA code out of release builds (FEN-912). Monitors to
 Wakeups (FEN-926) is in progress; its leftovers are listed in #6.
@@ -47,7 +46,7 @@ Evidence notes:
 | 3 | Three "agent still working" detectors and two idle clocks | Trick | about -300 lines, one state machine | No (nudge timing shifts slightly) | Medium |
 | 4 | Fennec's own prompts recognised by wording; replies deduplicated by text | Trick | about 50 lines | Fixes latent visible bugs | Low |
 | 5 | Clients turn the server's English sentences back into categories | Trick | 4 client tables plus Go string checks | No | Low |
-| 6 | FEN-926 / FEN-918 leftovers: unreachable Monitors/Routines UI, agenda card code | Overdesign | about -4,000 lines | No | Low |
+| 6 | FEN-926 leftovers: unreachable Monitors/Routines UI | Overdesign | about -4,000 lines | No | Low |
 | 7 | iOS notification switches that do nothing | Overdesign | about -200 lines | **Yes** | Low |
 | 8 | Fork of `golang.org/x/crypto` frozen at v0.31.0 (Dec 2024) | Trick (security) | -82k vendored lines | **Yes** (+1 round trip on a cold SSH connection) | Low |
 | 9 | Two-way credential merge between Mac and cloud decided by token heuristics | Trick | about -1,500 lines | **Yes** (sign-in flow) | Medium-high |
@@ -152,10 +151,6 @@ Evidence notes:
     - `ios/.../WakeupsView.swift:562-578` matches "Answered your message", "Self-accepted" and "Filed ".
     - `desktop/src/app/wakeups.rs:878` is the same.
     - `internal/board/wakeups.go` `isNoopAutoSummary` matches five English summaries produced by `internal/agents/owner/wakes.go`.
-  - **Roadmap section roles:**
-    - `desktop/src/app/agenda.rs:790-880,1118-1130`, `ProjectModels.swift:370-428` and `internal/board/agenda_format.go:67,128` guess a section's role from its heading.
-    - Legacy substrings ("routines", "dirty work", "direction" and Chinese equivalents) are matched with `contains`, although the server already sends `section.role` (`agenda_archive.go:37`).
-    - "Shipped" is still mapped to `Done` only to hide it.
   - `internal/agents/owner/direct.go:181` checks `strings.Contains(out, " No Mark done for ")`, which is coupled to the message in `tools.go:230`.
   - `magpie.go:503` classifies errors by "quota", "credit" or "auth" substrings.
 - **Why:**
@@ -170,17 +165,11 @@ Evidence notes:
   - Delete all heading and sentence tables. The `check-english` allowlist entries for the Chinese heading parsers (`cmd/check-english/main.go:33,36`) go away too.
 - **Impact:** about -250 lines across Go, Rust and Swift. Not user-visible. Low risk.
 
-### 6. FEN-926 / FEN-918 leftovers: unreachable UI and agenda card code [Overdesign]
-- **Status:** Partially done. Desktop `ingestions.rs` with its window state, qa routes and board client types, and the iOS `RoutinesView`, `RoutineDetailView`, `RoutineIcon` and `ProjectStore.routines()` are removed. The iOS routine models and tests, the Go agenda leftovers and the owner prompt wording remain.
+### 6. FEN-926 leftovers: unreachable UI [Overdesign]
+- **Status:** Partially done. Desktop `ingestions.rs` with its window state, qa routes and board client types, and the iOS `RoutinesView`, `RoutineDetailView`, `RoutineIcon` and `ProjectStore.routines()` are removed. The iOS routine models and tests and the owner prompt wording remain.
 - **Where:**
   - **Desktop:** `desktop/src/app/ingestions.rs` (2,227 lines). `follow_ingestions` and `ingestions_view` are never called, and `open_ingestion` is only reachable from the QA-only `show()` route. References in `app.rs`, `keyboard.rs:207`, `leaving.rs:116` and `board.rs`. `ingestions.rs:618` sleeps 4 s because "the thread service looks every 3 s".
   - **iOS:** `RoutinesView`, `RoutineDetailView`, `RoutineModels.swift` (510), `RoutineIcon.swift` (84), `ProjectStore.routines()`, `RoutineTests.swift` (335). These have had no entry point since `eae4daee`; `RoutineChannelView` is only used by a DEBUG harness.
-  - **Go agenda leftovers:**
-    - Unused types and fields: `AgendaWeek`, `AgendaCardWeek` / `Align`, `AgendaTopicMetrics`, `ProposeAgenda`, `WatcherProposal.Agenda` (`watchers.go:364`), and `AgendaBook.Aligned` (never read).
-    - Filtering that still runs on every read: `AgendaAlignName` in `Ingestions()` and `List()` (`ingestions.go:128,723`), and `withoutAgendaEvents`, which matches the text `"## Weekly agenda card"`.
-    - Old-format migration: `agendaCompat`/`agendaLegacy` maps, the `agendaLegacyKRTag` regex and the `AgendaOldFormat` reformat loop.
-    - `agenda-align` in `token_components.go:36` and in `WakeCauseForMessage` (`wakeups.go:118`).
-    - Desktop `board.rs:1237-1266` has a matching `AgendaWeek` struct.
   - **Owner prompt:** `internal/agents/owner/prompt.go:31,55,61,66` still tells users they can stop a task "in Monitors details".
 - **Do:** delete the code and fix the prompt wording as part of finishing FEN-926. Clean the board data once first.
 - **Impact:** about -4,000 lines. Not user-visible. Low risk.

@@ -1,6 +1,5 @@
 b18c76f685	property	internal/board	TestPropertyFixFireTitleAlwaysValid	b18c76f685.patch	mutation restores the pre-fix title cut at maxTitle runes plus the ellipsis
 0eb2ea9253	property	internal/board	TestPropertyProgressDedupesByKeyNotText	0eb2ea9253.patch	mutation restores the pre-fix loop in ProgressWithKey that drops an update whose run, agent and body match an earlier message
-72c006b902	skip:not-a-bug-fix				The fix in the subject is to the Rust desktop Wakeups build; the Go change retires the Roadmap Shipped section and the agenda archive endpoint as a product decision.
 9c64bb20e7	skip:build-only				Removes an empty loop over watchers in Store.Watchers whose unused variable stopped internal/board from compiling, and adds a missing import in monitorutil.
 fe153fa570	property	internal/board	TestPropertyChannelKeepsOneActiveComputerScreen	fe153fa570.patch	mutation removes the retireActiveComputers call from PostComputerForThread so earlier screens stay active
 0b43d0cef1	property	internal/board	TestPropertyIOSUsageStaysUsedOncePhoneConnected	0b43d0cef1.patch	mutation removes the push-device fallback from GET usage and the usage marker writes in RegisterPushDevice and dropPushDevice, keeping the helpers other tests use

@@ -125,14 +125,13 @@ final class WorkspacesUITests: XCTestCase {
 
     /// The workspace menu has no Pause workspace or Reorder queued (FEN-332),
     /// and no Knowledge (FEN-916: the knowledge bundle is for agents only).
-    /// Activities, Roadmap and Workspace settings are hidden on iOS.
+    /// Activities and Workspace settings are hidden on iOS.
     func testWorkspaceMenuHasNoPauseOrReorder() {
         let app = launch()
         XCTAssertTrue(app.descendants(matching: .any)["request-117"].firstMatch.waitForExistence(timeout: 10))
         app.buttons["workspace-menu"].tap()
         XCTAssertTrue(app.buttons["Usages"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["Activities"].exists)
-        XCTAssertFalse(app.buttons["Roadmap"].exists)
         XCTAssertFalse(app.buttons["Workspace settings"].exists)
         XCTAssertFalse(app.buttons["Knowledge"].exists)
         XCTAssertFalse(app.buttons["Pause workspace"].exists)

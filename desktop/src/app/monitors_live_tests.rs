@@ -56,7 +56,6 @@ fn the_tab_lists_the_declared_monitors(cx: &mut TestAppContext) {
     let (app, cx) = window_with(cx, PROJECT, feed());
     cx.update(|_, cx| assert_eq!(app.read(cx).side_tab, SideTab::Monitors));
     assert!(cx.debug_bounds("tab-monitors").is_some());
-    assert!(cx.debug_bounds("tab-agenda").is_none(), "no Roadmap tab");
     assert!(cx.debug_bounds("monitors").is_some(), "the monitors are read when the channel shows");
     let first = cx.debug_bounds("monitor-row-0").expect("CI on main");
     let second = cx.debug_bounds("monitor-row-1").expect("Sentry errors");

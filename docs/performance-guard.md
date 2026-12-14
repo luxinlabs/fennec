@@ -5,7 +5,7 @@ network operations fast.
 
 **On every push (CI, Linux):** `make test-board-performance` times the cloud
 board operations behind project listing, channel paging, thread list & detail,
-sending + long-poll wake, Mark done status changes, Monitors, and Roadmap on a
+sending + long-poll wake, Mark done status changes, and Monitors on a
 synthetic board sized like a real account (30 projects, 500-message channel with
 ~1.7 KB messages, 300 threads). Any median or worst time over budget fails CI.
 
@@ -31,7 +31,7 @@ history. It needs no interactive account and wakes no owner agent.
    TTFB (`mac.ttfb_ms`), network RTT (`mac.network_rtt_ms`), and per-operation
    round trips over the resident stream (`project_list`, `channel_head`,
    `channel_page`, `older_page`, `thread_list`, `thread_detail`, `routines`,
-   `roadmap`, and safe 404 write probes for `send` and `mark_done`).
+   and safe 404 write probes for `send` and `mark_done`).
    Each read is the one the Desktop makes over the cloud link: `thread_list`
    is the project's first `/requests/index` page (FEN-665; the whole
    `/requests` list, ~1 MB on a busy project, is read from the Mac's replica,

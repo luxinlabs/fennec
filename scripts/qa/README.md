@@ -297,12 +297,11 @@ Stable scene IDs, in rotation order:
 4. `forms-files`
 5. `project-history`
 6. `settings-language-appearance`
-7. `routines-roadmap`
-8. `usages-quotas`
-9. `network-sleep-recovery`
-10. `menubar-computers`
-11. `notifications-unread`
-12. `keyboard-navigation`
+7. `usages-quotas`
+8. `network-sleep-recovery`
+9. `menubar-computers`
+10. `notifications-unread`
+11. `keyboard-navigation`
 
 The owner monitor on the cloud needs just one SSH command, with no model call,
 VM boot, repository update or report parsing:

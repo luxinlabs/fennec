@@ -146,7 +146,7 @@ workspace files and preview registration after the snapshot returns.
 `board.knowledge.list` returns bounded metadata pages (`offset`, `limit`),
 `read` and `changes` take note `id`, and `edit` takes existing
 `board.KnowledgeEdit` as `edit`. The authenticated author replaces supplied
-`By`. `board.agenda` returns the existing Roadmap representation. Fixed notes,
+`By`. Fixed notes,
 history, indexing, normalization and edits remain in `internal/board`.
 The owner gains `knowledge` and `agenda`; its knowledge adapter allows agenda
 edits only to Working/Next, preserving human-owned Goals. Autonomous agenda

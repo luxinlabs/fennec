@@ -303,7 +303,7 @@ fn builtin_title_in(name: &str, language: &str) -> Option<String> {
     let key = match name {
         "board-patrol" => "ingestion_title_board_patrol",
         "demand-review" => "ingestion_title_demand_review",
-        "agenda" => "ingestion_title_agenda",
+        "work-progress" | "work_progress" | "agenda" => "ingestion_title_work_progress",
         _ => return None,
     };
     Some(crate::i18n::text_in(key, language))
@@ -351,7 +351,8 @@ mod tests {
         let builtins = [
             ("board-patrol", "board_patrol", "Board patrol"),
             ("demand-review", "demand_review", "Demand review"),
-            ("agenda", "agenda", "Agenda"),
+            ("work-progress", "work_progress", "Work progress"),
+            ("agenda", "work_progress", "Work progress"),
         ];
         for action in ["update", "create", "retire"] {
             for (name, key, legacy_title) in builtins {

@@ -87,7 +87,7 @@ restart, and the runner's existing channel recovery exposes unfinished work.
 
 Group 3 enabled post, thread, form, finish, thread lookup and channel history.
 Group 4 (FEN-1153) adds authorized previews, monitor supervision and
-knowledge/Roadmap tools; see [operations-services.md](operations-services.md).
+knowledge tools; see [operations-services.md](operations-services.md).
 External actions, secret fields and autonomous agenda dispatch remain disabled.
 The default resident owner still uses its existing loopback Magpie client.
 

@@ -97,10 +97,6 @@ func sourceLanguage(path string, data []byte) error {
 	if path == "ios/DESIGN.html" {
 		return nil
 	}
-	// OKR view design mockups (FEN-856, FEN-866) show real Chinese AGENDA.md sample content.
-	if strings.HasPrefix(path, "design/okr-view/") && strings.HasSuffix(path, ".html") {
-		return nil
-	}
 	// Bilingual design mockup generator (FEN-1149) embeds zh/en sample copy in Python 3.12 f-strings.
 	if path == "docs/design/fen-1149-plan-upsell/build.py" {
 		return nil

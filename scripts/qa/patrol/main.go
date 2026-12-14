@@ -18,7 +18,6 @@ var scenes = []string{
 	"Message forms, other input, paste and file drag-and-drop",
 	"Project switching and long channel history scrolling",
 	"Settings, English/Chinese language and appearance",
-	"Routines and Roadmap",
 	"Usages, subscriptions and quotas",
 	"Recovery after network interruption and sleep",
 	"Menu bar Computers and cloud computer screen",
@@ -66,7 +65,7 @@ func run(args []string) error {
 	index %= len(scenes)
 	stamp := time.Now().In(time.FixedZone("Asia/Singapore", 8*60*60)).Format("2006-01-02-15")
 	message := instructions(index)
-	message += " Before resolving this inspection, append exactly one structured result on Jarvis with ~/.local/bin/fennec-patrol-record (JSON on stdin), following scripts/qa/README.md. Use this thread as the unique run ID and scene " + []string{"install-onboarding", "first-project-request", "request-lifecycle", "forms-files", "project-history", "settings-language-appearance", "routines-roadmap", "usages-quotas", "network-sleep-recovery", "menubar-computers", "notifications-unread", "keyboard-navigation"}[index] + ". Record the inspected version and original outcome, not the outcome after fixing it. Login, capacity or infrastructure blockers without a live product defect are blocked, never fail or pass; fixtures/code review cannot establish a pass. If Jarvis is unreachable, retain the JSON in the thread and keep the request working until the append succeeds."
+	message += " Before resolving this inspection, append exactly one structured result on Jarvis with ~/.local/bin/fennec-patrol-record (JSON on stdin), following scripts/qa/README.md. Use this thread as the unique run ID and scene " + []string{"install-onboarding", "first-project-request", "request-lifecycle", "forms-files", "project-history", "settings-language-appearance", "usages-quotas", "network-sleep-recovery", "menubar-computers", "notifications-unread", "keyboard-navigation"}[index] + ". Record the inspected version and original outcome, not the outcome after fixing it. Login, capacity or infrastructure blockers without a live product defect are blocked, never fail or pass; fixtures/code review cannot establish a pass. If Jarvis is unreachable, retain the JSON in the thread and keep the request working until the append succeeds."
 	if err := os.WriteFile(path+".next", []byte(strconv.Itoa((index+1)%len(scenes))), 0600); err != nil {
 		return err
 	}

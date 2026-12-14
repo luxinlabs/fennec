@@ -45,7 +45,10 @@ struct RoutineStatus: Decodable, Identifiable {
     private static let builtinKeys = [
         "board-patrol": "board_patrol",
         "demand-review": "demand_review",
-        "agenda": "agenda",
+        "work-progress": "work_progress",
+        "work_progress": "work_progress",
+        // Legacy persisted routine id migrated to work_progress.
+        "agenda": "work_progress",
     ]
 
     static func builtinTitle(for name: String?, language: String? = nil) -> String? {
@@ -78,14 +81,20 @@ struct RoutineStatus: Decodable, Identifiable {
 
     func icon(_ face: RoutineFace?) -> String? {
         if let icon = face?.icon, !icon.isEmpty { return icon }
-        let resources = ["board-patrol": "routine-recovery", "agenda": "routine-progress", "demand-review": "routine-progress"]
+        let resources = [
+            "board-patrol": "routine-recovery",
+            "work-progress": "routine-progress",
+            "work_progress": "routine-progress",
+            "agenda": "routine-progress",
+            "demand-review": "routine-progress",
+        ]
         let resource = resources[name] ?? "watcher-default"
         return RoutineIcons.sources[resource]
     }
 
     func schedule(_ face: RoutineFace?) -> String {
         if face?.state == "retired" { return L10n.text("desktop.ingestion_stopped") }
-        let schedules = ["agenda": "agenda"]
+        let schedules = ["work-progress": "work_progress", "work_progress": "work_progress", "agenda": "work_progress"]
         if let key = schedules[name] { return L10n.text("desktop.routine_schedule_\(key)") }
         let seconds = (cadence ?? 0) / 1_000_000_000
         var text = seconds > 0

@@ -70,7 +70,7 @@ def right_pane(state):
     rows = [(L("修复登录重试", "Fix sign-in retries"), L("云电脑已停止", "Cloud computer stopped") if stopped else L("运行中 · 12 分钟", "Running · 12 min")),
             (L("同步 iOS 翻译", "Sync iOS translations"), L("等待中", "Waiting") if stopped else L("运行中 · 3 分钟", "Running · 3 min"))]
     html = "".join(f"<div class=srow><div class=t>{t}</div><div class=s><span class=dot style='background:{dot}'></span>{s}</div></div>" for t, s in rows)
-    return f"<div class=rp><div class=tabs><span class=on>{L('活动', 'Activities')}</span><span>{L('路线图', 'Roadmap')}</span><span>{L('用量', 'Usages')}</span></div>{html}</div>"
+    return f"<div class=rp><div class=tabs><span class=on>{L('活动', 'Activities')}</span><span>{L('监控', 'Monitors')}</span><span>{L('用量', 'Usages')}</span></div>{html}</div>"
 
 
 def msgs():
