@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fennec/internal/agentcmd"
 	"fennec/internal/fenbaselink"
+	"fennec/internal/launcher"
 	"fmt"
 	"io"
 	"net"
@@ -73,7 +74,7 @@ func fenbaseNativeAttach(ctx context.Context, link *fenbaselink.Link, home, sess
 	if err != nil {
 		return err
 	}
-	binary, err := resolveRunAgentOriginal("codex", home, self)
+	resolved, err := launcher.ResolveOriginalFallback(launcher.CallerExecLocal, "codex", home, filepath.Join(home, ".local/share/fennec/shims"), self)
 	if err != nil {
 		return fmt.Errorf("local Codex is required for its native TUI: %w", err)
 	}
@@ -168,7 +169,8 @@ func fenbaseNativeAttach(ctx context.Context, link *fenbaselink.Link, home, sess
 	go server.Serve(listener)
 	defer func() { stop(); server.Close(); clients.Wait() }()
 	args := append(agentcmd.NoUpdateArguments("codex"), "--remote", "unix://"+socket, "resume", opened.Thread)
-	command := exec.CommandContext(ctx, binary, args...)
+	command := exec.CommandContext(ctx, resolved.Original, args...)
+	command.Env = resolved.Env(os.Environ())
 	command.Stdin, command.Stdout, command.Stderr = input, output, os.Stderr
 	err = command.Run()
 	select {
