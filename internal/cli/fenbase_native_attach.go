@@ -17,6 +17,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -172,8 +174,7 @@ func fenbaseNativeAttach(ctx context.Context, link *fenbaselink.Link, home, cont
 	go server.Serve(listener)
 	defer func() { stop(); server.Close(); clients.Wait() }()
 	args := append(agentcmd.NoUpdateArguments("codex"), "--remote", "unix://"+socket, "resume", opened.Thread)
-	command := exec.CommandContext(ctx, resolved.Original, args...)
-	command.Env = resolved.Env(os.Environ())
+	command := fenbaseCodexCommand(ctx, resolved, args)
 	reconnect := fenbaseReconnectCommand(contextName, session)
 	err = runFenbaseCodexCommand(ctx, command, input, output, socket, opened.Thread, reconnect)
 	select {
@@ -196,6 +197,75 @@ func resolveFenbaseCodex(home string) (launcher.Resolved, error) {
 	return resolved, nil
 }
 
+// fenbaseCodexCommand runs the local Codex UI. An npm installation's entry is
+// a Node script whose only work is to find the native executable of its
+// platform package and replace itself with it; starting Node for that takes
+// about 90 ms on the user's Mac (FEN-1395). The executable is started directly
+// with the environment the script would give it; any other installation, or
+// one this cannot read, runs through its own entry as before.
+func fenbaseCodexCommand(ctx context.Context, resolved launcher.Resolved, args []string) *exec.Cmd {
+	environment := resolved.Env(os.Environ())
+	binary, root := codexNativeExecutable(resolved.Original)
+	if binary == "" {
+		command := exec.CommandContext(ctx, resolved.Original, args...)
+		command.Env = environment
+		return command
+	}
+	kept := environment[:0:0]
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		switch name {
+		case "CODEX_MANAGED_PACKAGE_ROOT", "CODEX_MANAGED_BY_NPM", "CODEX_MANAGED_BY_BUN", "CODEX_MANAGED_BY_PNPM", "CODEX_MANAGED_BY_VITE_PLUS":
+		default:
+			kept = append(kept, entry)
+		}
+	}
+	command := exec.CommandContext(ctx, binary, args...)
+	command.Env = append(kept, "CODEX_MANAGED_PACKAGE_ROOT="+root, "CODEX_MANAGED_BY_NPM=1")
+	return command
+}
+
+// codexNativeExecutable returns the native executable behind an npm Codex
+// entry and the package root, or "" when the entry is not one or the
+// executable is not found exactly once.
+func codexNativeExecutable(entry string) (string, string) {
+	path, err := filepath.EvalSymlinks(entry)
+	if err != nil || filepath.Base(path) != "codex.js" || filepath.Base(filepath.Dir(path)) != "bin" {
+		return "", ""
+	}
+	root := filepath.Dir(filepath.Dir(path))
+	// npm under Node's own prefix only: Bun, pnpm and Vite+ tell Codex so
+	// through another variable, which the script works out from its location.
+	if filepath.Base(root) != "codex" || filepath.Base(filepath.Dir(root)) != "@openai" || filepath.Base(filepath.Dir(filepath.Dir(root))) != "node_modules" ||
+		strings.Contains(root, ".bun") || strings.Contains(root, "pnpm") || strings.Contains(root, "vite-plus") {
+		return "", ""
+	}
+	platform := map[string]string{"darwin/arm64": "aarch64-apple-darwin", "darwin/amd64": "x86_64-apple-darwin", "linux/arm64": "aarch64-unknown-linux-musl", "linux/amd64": "x86_64-unknown-linux-musl"}[runtime.GOOS+"/"+runtime.GOARCH]
+	if platform == "" {
+		return "", ""
+	}
+	var found []string
+	for _, pattern := range []string{
+		filepath.Join(root, "node_modules", "@openai", "codex-*", "vendor", platform, "bin", "codex"),
+		filepath.Join(filepath.Dir(root), "codex-*", "vendor", platform, "bin", "codex"),
+		filepath.Join(root, "vendor", platform, "bin", "codex"),
+	} {
+		matches, _ := filepath.Glob(pattern)
+		for _, match := range matches {
+			if info, err := os.Stat(match); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+				found = append(found, match)
+			}
+		}
+		if len(found) > 0 {
+			break
+		}
+	}
+	if len(found) != 1 {
+		return "", ""
+	}
+	return found[0], root
+}
+
 // runFenbaseCodexUI runs the local Codex UI against a bridge socket the
 // daemon serves for this session (FEN-1395). The daemon closes the
 // attachment when the UI disconnects.
@@ -205,8 +275,7 @@ func runFenbaseCodexUI(ctx context.Context, home, contextName, session, socket, 
 		return err
 	}
 	args := append(agentcmd.NoUpdateArguments("codex"), "--remote", "unix://"+socket, "resume", thread)
-	command := exec.CommandContext(ctx, resolved.Original, args...)
-	command.Env = resolved.Env(os.Environ())
+	command := fenbaseCodexCommand(ctx, resolved, args)
 	return runFenbaseCodexCommand(ctx, command, input, output, socket, thread, fenbaseReconnectCommand(contextName, session))
 }
 

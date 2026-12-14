@@ -2,8 +2,62 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"fennec/internal/launcher"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 )
+
+func TestFenbaseCodexStartsTheNativeExecutableOfAnNpmInstall(t *testing.T) {
+	platform := map[string]string{"darwin/arm64": "aarch64-apple-darwin", "darwin/amd64": "x86_64-apple-darwin", "linux/arm64": "aarch64-unknown-linux-musl", "linux/amd64": "x86_64-unknown-linux-musl"}[runtime.GOOS+"/"+runtime.GOARCH]
+	if platform == "" {
+		t.Skip("no Codex platform package for this system")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := filepath.Join(root, "lib", "node_modules", "@openai", "codex")
+	entry := filepath.Join(pkg, "bin", "codex.js")
+	native := filepath.Join(pkg, "node_modules", "@openai", "codex-this", "vendor", platform, "bin", "codex")
+	for _, path := range []string{entry, native} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "codex")
+	if err := os.Symlink(entry, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_MANAGED_BY_BUN", "1")
+	command := fenbaseCodexCommand(context.Background(), launcher.Resolved{Original: link}, []string{"--remote", "unix://x"})
+	if command.Path != native || !slices.Contains(command.Env, "CODEX_MANAGED_PACKAGE_ROOT="+pkg) || !slices.Contains(command.Env, "CODEX_MANAGED_BY_NPM=1") || slices.Contains(command.Env, "CODEX_MANAGED_BY_BUN=1") {
+		t.Fatalf("path %s env %v", command.Path, command.Env)
+	}
+	// Anything it cannot place exactly runs through the installation's own entry.
+	other := filepath.Join(root, "bin", "codex")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if command := fenbaseCodexCommand(context.Background(), launcher.Resolved{Original: other}, nil); command.Path != other {
+		t.Fatalf("path %s", command.Path)
+	}
+	if err := os.Remove(native); err != nil {
+		t.Fatal(err)
+	}
+	if command := fenbaseCodexCommand(context.Background(), launcher.Resolved{Original: link}, nil); command.Path != link {
+		t.Fatalf("path %s", command.Path)
+	}
+}
 
 func TestFenbaseReconnectCommand(t *testing.T) {
 	if got := fenbaseReconnectCommand("fenbase-dev", "hardy-mauve"); got != "fen fenbase attach --context fenbase-dev hardy-mauve" {
