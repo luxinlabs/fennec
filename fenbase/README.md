@@ -166,6 +166,10 @@ enables the native provider profile of an account imported via
 `provider.accounts` or `providers.import`, so it receives that account's
 credentials in its private session home.
 
+Claude Code stays at its installed version; session self-updates are disabled.
+See [Claude version management](docs/claude-updates.md) for the operator upgrade
+procedure and the distinction between updater traffic and other blocked hosts.
+
 Fenbase supplies session-scoped HTTP MCP configuration. Native file and shell
 tools stay on: the workspace is a writable (noexec) bind mount and the shell
 is the central subset (see Agent machines). ACP clients advertise no terminal

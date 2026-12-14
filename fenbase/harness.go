@@ -243,6 +243,11 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 			}
 		}
 	}
+	// Claude is installed and upgraded by the server operator. Apply the policy
+	// after provider preparation for both protocol hosts and native terminals.
+	if agent.ConfigID(session.Harness) == "claude" {
+		environment = append(environment, agentcmd.NoUpdateEnvironment("claude")...)
+	}
 	command, err = wireHarnessToolsEnvironment(session.Harness, home, mcpURL, token, command, environment)
 	if err != nil {
 		return nil, err

@@ -134,7 +134,9 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 		sandbox.Writable = append(sandbox.Writable, "/dev/tty")
 	}
 	sandbox.Environment = append(sandbox.Environment, "TERM=xterm-256color", "LANG=C.UTF-8")
-	sandbox.Environment = append(sandbox.Environment, agentcmd.NoUpdateEnvironment(session.Harness)...)
+	if session.Harness != "claude" {
+		sandbox.Environment = append(sandbox.Environment, agentcmd.NoUpdateEnvironment(session.Harness)...)
+	}
 	// Reconcile an uncertain earlier launch before issuing another mutation.
 	listing, err := server.terminalCore.call(context.Background(), "terminal.list", map[string]any{"all": true})
 	if err != nil {
