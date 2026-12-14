@@ -56,6 +56,15 @@ func terminalIntegrationWanted(home string) bool {
 	return false
 }
 
+// terminalIntegrationDue reports whether the broker installs the terminal
+// integration: once an agent is taken over, or to keep an installed one
+// current. Preparing a cloud computer alone leaves the shell startup files and
+// PATH as they are; turning takeover on later reconciles them
+// (reconcileTerminalIntegrationOnSelection).
+func terminalIntegrationDue(home string, selection []string) bool {
+	return len(selection) > 0 || terminalIntegrationWanted(home)
+}
+
 // loginShell is the account's login shell, not the daemon's SHELL: a GUI
 // LaunchAgent's environment does not carry the user's shell.
 func loginShell(ctx context.Context) string {
