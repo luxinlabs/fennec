@@ -62,6 +62,17 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 	if err != nil {
 		return err
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	native := !*jsonOutput && *after == 0
+	// FEN-1395: a session the daemon just launched already has its native
+	// attachment open on the daemon's connection; use it before anything
+	// that costs a round trip or a new connection.
+	if native {
+		if handled, err := fenbaseDaemonAttach(ctx, home, settings.Context, session, true, input, output); handled {
+			return err
+		}
+	}
 	// Local Fenbase sessions use the same persistent terminal core as Fennec.
 	// Resolve by both context and session label before falling back to the server.
 	localCtx, localCancel := context.WithCancel(context.Background())
@@ -88,12 +99,17 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, os.Stderr
 		return cmd.Run()
 	}
+	// A session on the server: the daemon opens its native attachment on the
+	// connection it already has, which spares this command its own tunnel.
+	if native {
+		if handled, err := fenbaseDaemonAttach(ctx, home, settings.Context, session, false, input, output); handled {
+			return err
+		}
+	}
 	link, err := fenbaselink.New(settings)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	link.Start(ctx)
 	defer link.Close()
 	if !*jsonOutput && *after != 0 {

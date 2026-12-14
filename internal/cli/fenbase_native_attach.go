@@ -77,13 +77,9 @@ func fenbaseNativeAttach(ctx context.Context, link *fenbaselink.Link, home, cont
 	if opened.Agent != "codex" && opened.Agent != "codex-desktop" {
 		return errors.New("this agent has no local native app-server UI adapter")
 	}
-	self, err := os.Executable()
+	resolved, err := resolveFenbaseCodex(home)
 	if err != nil {
 		return err
-	}
-	resolved, err := launcher.ResolveOriginalFallback(launcher.CallerExecLocal, "codex", home, filepath.Join(home, ".local/share/fennec/shims"), self)
-	if err != nil {
-		return fmt.Errorf("local Codex is required for its native TUI: %w", err)
 	}
 	directory, err := os.MkdirTemp("", "fenbase-ui-")
 	if err != nil {
@@ -186,6 +182,32 @@ func fenbaseNativeAttach(ctx context.Context, link *fenbaselink.Link, home, cont
 	default:
 		return err
 	}
+}
+
+func resolveFenbaseCodex(home string) (launcher.Resolved, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return launcher.Resolved{}, err
+	}
+	resolved, err := launcher.ResolveOriginalFallback(launcher.CallerExecLocal, "codex", home, filepath.Join(home, ".local/share/fennec/shims"), self)
+	if err != nil {
+		return launcher.Resolved{}, fmt.Errorf("local Codex is required for its native TUI: %w", err)
+	}
+	return resolved, nil
+}
+
+// runFenbaseCodexUI runs the local Codex UI against a bridge socket the
+// daemon serves for this session (FEN-1395). The daemon closes the
+// attachment when the UI disconnects.
+func runFenbaseCodexUI(ctx context.Context, home, contextName, session, socket, thread string, input io.Reader, output io.Writer) error {
+	resolved, err := resolveFenbaseCodex(home)
+	if err != nil {
+		return err
+	}
+	args := append(agentcmd.NoUpdateArguments("codex"), "--remote", "unix://"+socket, "resume", thread)
+	command := exec.CommandContext(ctx, resolved.Original, args...)
+	command.Env = resolved.Env(os.Environ())
+	return runFenbaseCodexCommand(ctx, command, input, output, socket, thread, fenbaseReconnectCommand(contextName, session))
 }
 
 func fenbaseReconnectCommand(contextName, session string) string {

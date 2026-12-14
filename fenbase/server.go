@@ -362,43 +362,45 @@ func (server *Server) authorize(connection *peer, workspaceID string) (Workspace
 
 func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	var input struct {
-		Name         string           `json:"name"`
-		User         string           `json:"user"`
-		Harness      string           `json:"harness"`
-		Model        string           `json:"model"`
-		Project      string           `json:"project"`
-		Text         string           `json:"text"`
-		After        uint64           `json:"after"`
-		Path         string           `json:"path"`
-		Offset       int64            `json:"offset"`
-		Limit        int              `json:"limit"`
-		Change       FileWrite        `json:"change"`
-		Command      []string         `json:"command"`
-		Result       ToolResult       `json:"result"`
-		Job          string           `json:"job"`
-		Provider     string           `json:"provider"`
-		Lease        string           `json:"lease"`
-		Seconds      int              `json:"seconds"`
-		Turn         string           `json:"turn"`
-		Operation    string           `json:"operation_id"`
-		Request      string           `json:"request_id"`
-		Decision     string           `json:"decision"`
-		Output       []byte           `json:"output"`
-		Stderr       bool             `json:"stderr"`
-		Capabilities []string         `json:"capabilities"`
-		OS           string           `json:"os"`
-		Metrics      *tailnet.Metrics `json:"metrics"`
-		ReleaseLease bool             `json:"release_lease"`
-		RetainUntil  *time.Time       `json:"retain_until"`
-		AtSequence   uint64           `json:"at_sequence"`
-		Location     string           `json:"location"`
-		Host         string           `json:"host"`
-		State        string           `json:"state"`
-		NativeID     string           `json:"native_id"`
-		NativeUI     bool             `json:"native_ui"`
-		Cursor       int64            `json:"cursor"`
-		Next         int64            `json:"next"`
-		Events       []RecordedEvent  `json:"events"`
+		Name         string            `json:"name"`
+		User         string            `json:"user"`
+		Harness      string            `json:"harness"`
+		Model        string            `json:"model"`
+		Project      string            `json:"project"`
+		Text         string            `json:"text"`
+		After        uint64            `json:"after"`
+		Path         string            `json:"path"`
+		Offset       int64             `json:"offset"`
+		Limit        int               `json:"limit"`
+		Change       FileWrite         `json:"change"`
+		Command      []string          `json:"command"`
+		Result       ToolResult        `json:"result"`
+		Job          string            `json:"job"`
+		Provider     string            `json:"provider"`
+		Lease        string            `json:"lease"`
+		Seconds      int               `json:"seconds"`
+		Turn         string            `json:"turn"`
+		Operation    string            `json:"operation_id"`
+		Request      string            `json:"request_id"`
+		Decision     string            `json:"decision"`
+		Output       []byte            `json:"output"`
+		Stderr       bool              `json:"stderr"`
+		Capabilities []string          `json:"capabilities"`
+		OS           string            `json:"os"`
+		Metrics      *tailnet.Metrics  `json:"metrics"`
+		ReleaseLease bool              `json:"release_lease"`
+		RetainUntil  *time.Time        `json:"retain_until"`
+		AtSequence   uint64            `json:"at_sequence"`
+		Location     string            `json:"location"`
+		Host         string            `json:"host"`
+		State        string            `json:"state"`
+		NativeID     string            `json:"native_id"`
+		NativeUI     bool              `json:"native_ui"`
+		TUI          string            `json:"tui"`
+		Preflight    []json.RawMessage `json:"preflight"`
+		Cursor       int64             `json:"cursor"`
+		Next         int64             `json:"next"`
+		Events       []RecordedEvent   `json:"events"`
 	}
 	if len(message.Data) > 0 {
 		if err := json.Unmarshal(message.Data, &input); err != nil {
@@ -414,7 +416,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	case "ping":
 		return map[string]string{"protocol": "fenbase/1"}, nil
 	case "api.methods":
-		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
+		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.launch", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
 		methods = append(methods, "session.tui.prepare", "session.tui.open", "session.tui.read", "session.tui.write", "session.tui.close", "session.tui.resize")
 		methods = append(methods, panelMethods...)
 		methods = append(methods, operationsBoardMethods...)
@@ -426,7 +428,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":
@@ -611,36 +613,66 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return server.clientSessionListing(sessions), nil
 		}
 		return sessions, nil
-	case "session.create":
+	case "session.create", "session.launch":
 		// FEN-1388: request_id makes creation idempotent. A caller that
 		// cannot tell whether its request arrived repeats it with the same
 		// identifier and gets the session that request already created.
 		if len(input.Request) > 128 || strings.ContainsAny(input.Request, "\x00\r\n") {
 			return nil, errors.New("invalid request_id")
 		}
-		if existing, found := createdByRequest(state, workspace.ID, current.ID, input.Request); found {
-			return existing, nil
+		if message.Type == "session.launch" && input.Location == "local" {
+			return nil, errors.New("session.launch starts sessions on the server; a local session is started on its computer")
 		}
-		session, err := server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
-		session.NativeUI = input.NativeUI
-		session.CreateRequest = input.Request
-		if err != nil {
+		session, found := createdByRequest(state, workspace.ID, current.ID, input.Request)
+		if !found {
+			var err error
+			session, err = server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
+			session.NativeUI = input.NativeUI
+			session.CreateRequest = input.Request
+			if err != nil {
+				return nil, err
+			}
+			err = server.Store.Update(func(next *State) error {
+				if existing, found := createdByRequest(*next, workspace.ID, current.ID, input.Request); found {
+					session = existing
+					return nil
+				}
+				id, err := newSessionID(next)
+				if err != nil {
+					return err
+				}
+				session.ID = id
+				next.Sessions[session.ID] = session
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if message.Type == "session.create" {
+			return session, nil
+		}
+		// FEN-1395: one request creates the session, starts its runtime,
+		// waits until it is ready and, when asked, opens the native UI's
+		// attachment. Each of these was its own round trip before.
+		if session.Owner != current.ID {
+			return nil, errors.New("session owner required to use its provider account")
+		}
+		launched := map[string]any{}
+		if input.TUI != "" {
+			opened, err := server.openNative(connection, session, nativeOpenOptions{Ensure: true, Only: input.TUI, Preflight: input.Preflight})
+			if err != nil {
+				return nil, err
+			}
+			launched["tui"] = opened
+		} else if _, err := server.ensureReady(connection, session, 30*time.Second); err != nil {
 			return nil, err
 		}
-		err = server.Store.Update(func(next *State) error {
-			if existing, found := createdByRequest(*next, workspace.ID, current.ID, input.Request); found {
-				session = existing
-				return nil
-			}
-			id, err := newSessionID(next)
-			if err != nil {
-				return err
-			}
-			session.ID = id
-			next.Sessions[session.ID] = session
-			return nil
-		})
-		return session, err
+		if current, exists := server.Store.Snapshot().Sessions[session.ID]; exists {
+			session = current
+		}
+		launched["session"] = session
+		return launched, nil
 	case "worker.attach":
 		return server.addWorker(connection, workspace, input.Name, input.Capabilities...)
 	case "worker.result":

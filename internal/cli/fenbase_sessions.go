@@ -314,14 +314,17 @@ func buildFenbaseTerminalRow(id, address, harness, state, statusState string, se
 func (h *fenbaseControl) fetchSessions(ctx context.Context, runCtx context.Context, link *fenbaselink.Link) (map[string]any, string, error) {
 	callCtx, cancel := h.operationContext(ctx, runCtx, 10*time.Second)
 	defer cancel()
-	var payload fenbaseSessionListPayload
-	if err := link.Call(callCtx, "sessions.list", "", nil, &payload); err != nil {
-		if !h.isEnabled() {
-			return nil, "", fenbaseDisabledFault()
-		}
-		return nil, "", fenbaseFault("fenbase_call_failed", err)
-	}
 	status := link.Status()
+	payload, launched := h.launchedListing(fenbaseRuntimeID(status))
+	if !launched {
+		if err := link.Call(callCtx, "sessions.list", "", nil, &payload); err != nil {
+			if !h.isEnabled() {
+				return nil, "", fenbaseDisabledFault()
+			}
+			return nil, "", fenbaseFault("fenbase_call_failed", err)
+		}
+		h.rememberListing(fenbaseRuntimeID(status), payload)
+	}
 	local, err := h.localFenbaseTerminals(callCtx, fenbaseRuntimeID(status))
 	if err != nil {
 		return nil, "", err
@@ -699,15 +702,31 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 	if agent == launcher.ShellAgent && (model != "" || message != "" || project != "") {
 		return nil, true, &control.Fault{Code: "invalid_params", Message: "Invalid session"}
 	}
-	var preferences map[string]struct {
-		Location string `json:"location"`
-	}
-	if err := link.Call(ctx, "agents.settings", "", nil, &preferences); err != nil {
-		return nil, true, err
-	}
-	if preferences[agent].Location == "local" {
+	// Where the agent runs is the server's to say. When it last said the
+	// server, the launch starts at once and the answer is checked beside it
+	// instead of ahead of it (FEN-1395); a changed answer undoes the launch.
+	startLocal := func() (any, bool, error) {
 		result, err := h.startLocalFenbase(ctx, link, runtimeID, agent, model, project, message, params.Directory, params.Arguments)
 		return result, true, err
+	}
+	var located chan string
+	if location, known := h.agentLocation(runtimeID, agent); known && location != "local" {
+		located = make(chan string, 1)
+		go func() {
+			readCtx, cancel := h.operationContext(context.Background(), runCtx, 20*time.Second)
+			defer cancel()
+			// Without an answer the last known location stands.
+			location, _ := h.readAgentLocation(readCtx, link, runtimeID, agent)
+			located <- location
+		}()
+	} else {
+		location, err := h.readAgentLocation(ctx, link, runtimeID, agent)
+		if err != nil {
+			return nil, true, err
+		}
+		if location == "local" {
+			return startLocal()
+		}
 	}
 	// A session on the server has no command line: a lone prompt becomes
 	// its first message, options stay with the server's agent defaults.
@@ -727,13 +746,23 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 	}
 	callCtx, cancel := h.operationContext(ctx, runCtx, 30*time.Second)
 	defer cancel()
-	var created agentservice.Session
-	if err := link.Call(callCtx, "session.create", "", createParams, &created); err != nil {
-		if !fenbaseCreateRejected(err) {
-			// No answer: the session may exist. Find it by its request and
-			// remove it, so a timeout never leaves a session behind.
-			h.discardFailedLaunch(link, runCtx, "", createParams)
+	created, launched, err := h.launchFenbase(callCtx, runCtx, link, runtimeID, agent, createParams)
+	if err != nil && located != nil {
+		// The server refuses to host an agent that now runs on this Mac.
+		select {
+		case location := <-located:
+			if location == "local" {
+				h.discardFailedLaunch(link, runCtx, "", createParams)
+				return startLocal()
+			}
+			located = nil
+		case <-callCtx.Done():
 		}
+	}
+	if err != nil {
+		// The session may exist, started or not. Find it by its request and
+		// remove it, so a failed launch never leaves a session behind.
+		h.discardFailedLaunch(link, runCtx, "", createParams)
 		if !h.isEnabled() {
 			return nil, true, fenbaseDisabledFault()
 		}
@@ -742,19 +771,49 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 		}
 		return nil, true, fenbaseFault("launch_failed", err)
 	}
-	if err := link.Call(callCtx, "session.start", created.ID, nil, nil); err != nil {
-		h.discardFailedLaunch(link, runCtx, created.ID, createParams)
-		if !h.isEnabled() {
-			return nil, true, fenbaseDisabledFault()
+	if !launched {
+		// A server without session.launch: create, start and wait in turn.
+		if err := link.Call(callCtx, "session.create", "", createParams, &created); err != nil {
+			if !fenbaseCreateRejected(err) {
+				// No answer: the session may exist. Find it by its request and
+				// remove it, so a timeout never leaves a session behind.
+				h.discardFailedLaunch(link, runCtx, "", createParams)
+			}
+			if !h.isEnabled() {
+				return nil, true, fenbaseDisabledFault()
+			}
+			if isFenbaseNotSupportedError(err) {
+				return nil, true, &control.Fault{Code: "not_supported", Message: err.Error()}
+			}
+			return nil, true, fenbaseFault("launch_failed", err)
 		}
-		return nil, true, fenbaseFault("launch_failed", err)
+		if err := link.Call(callCtx, "session.start", created.ID, nil, nil); err != nil {
+			h.discardFailedLaunch(link, runCtx, created.ID, createParams)
+			if !h.isEnabled() {
+				return nil, true, fenbaseDisabledFault()
+			}
+			return nil, true, fenbaseFault("launch_failed", err)
+		}
+		if err := link.WaitReady(callCtx, created.ID); err != nil {
+			h.discardFailedLaunch(link, runCtx, created.ID, createParams)
+			if !h.isEnabled() {
+				return nil, true, fenbaseDisabledFault()
+			}
+			return nil, true, fenbaseFault("launch_failed", err)
+		}
 	}
-	if err := link.WaitReady(callCtx, created.ID); err != nil {
-		h.discardFailedLaunch(link, runCtx, created.ID, createParams)
-		if !h.isEnabled() {
-			return nil, true, fenbaseDisabledFault()
+	if located != nil {
+		select {
+		case location := <-located:
+			if location == "local" {
+				if bridge := h.takeBridge(runtimeID, created.ID); bridge != nil {
+					bridge.Close()
+				}
+				h.discardFailedLaunch(link, runCtx, created.ID, createParams)
+				return startLocal()
+			}
+		case <-callCtx.Done():
 		}
-		return nil, true, fenbaseFault("launch_failed", err)
 	}
 	if message != "" {
 		if err := link.Call(callCtx, "session.send", created.ID, map[string]string{"text": message, "operation_id": uuid.NewString()}, nil); err != nil {
@@ -765,6 +824,7 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 		}
 	}
 	h.recordSessionOwner(created.ID, runtimeID)
+	h.listLaunched(runtimeID, created)
 	h.notifyChanged()
 	return map[string]string{
 		"session_id": normalizeFenbaseSessionID(created.ID),
