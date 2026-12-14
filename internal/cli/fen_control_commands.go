@@ -402,10 +402,11 @@ const fenControlHelp = `Fennec — one daemon, UI and CLI clients
 
 Usage: fen [attach [session-id]]
   fen attach --fenbase [--after sequence] [--json] <session-id>  (FENBASE_URI)
-	fen start
-	fen install [--check] [--replace] [--destination <app-path>]
-	fen update [status | check | auto [on|off]]
-	fen telemetry [status|on|off]
+  fen --version
+  fen start
+  fen install [--check] [--replace] [--destination <app-path>]
+  fen update [status | check | auto [on|off]]
+  fen telemetry [status|on|off]
   fen daemon start|stop|status|run
   fen login [--reauth] [--wait] [--timeout <duration>]
   fen status | logout | agents | account | billing
@@ -413,6 +414,8 @@ Usage: fen [attach [session-id]]
   fen session create|steer|status|output|answer|stop|retry|done [--json]
     Run fen session --help for flags, stdin input and exit codes.
   fen runtime status|ensure|retry|start
+  fen cloud status | create | delete <runtime-id> [--confirm-runtime <runtime-id>] | export [--no-sessions] [--output <file>] | import <file> | inspect <file>
+  fen cloud byoc status | key | pair <host>[:<port>] --fingerprint <SHA256:...> | deploy <[user@]server> | unpair [<machine-id>]  (a self-hosted cloud computer; run fen cloud byoc deploy for its flags)
   fen takeover [agent on [--dry-run] | agent off | routing]
   fen chatgpt [status|on|off|open]  (run ChatGPT.app's codex app-server in the cloud)
   fen model <agent> [model|default] [effort]  (Cursor: the effort is part of the model id, pass none)
@@ -436,5 +439,4 @@ Picker: ↑/↓ j/k select · enter attach · x kill · r refresh · esc quit
 Control commands return JSON; --json is accepted explicitly.
 Login returns a device authorization URL usable without opening the UI.
 Closing the UI does not stop the daemon or remote sessions.
-Picker: ↑/↓ j/k select · enter attach · x kill · r refresh · esc quit
 `
