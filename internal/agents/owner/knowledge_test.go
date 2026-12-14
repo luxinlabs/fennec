@@ -16,7 +16,7 @@ func TestKnowledgeTool(t *testing.T) {
 		return tools.Call("knowledge", json.RawMessage(args))
 	}
 	out, err := call(`{"action":"list"}`)
-	if err != nil || !strings.HasPrefix(out, "- GLOBAL_TASTE — TASTE.md (fixed; shared by all projects)\n- TASTE.md — TASTE.md (fixed)\n- AGENDA.md — AGENDA.md (fixed)\n") {
+	if err != nil || out != "- GLOBAL_TASTE — TASTE.md (fixed; shared by all projects)\n- TASTE.md — TASTE.md (fixed)\n" {
 		t.Fatalf("list = %q, %v", out, err)
 	}
 	if _, err := call(`{"action":"append","id":"TASTE","section":"Wording","text":"- No vibe copy"}`); err == nil || !strings.Contains(err.Error(), "needs why") {
@@ -153,8 +153,9 @@ func TestGlobalTasteIsShared(t *testing.T) {
 
 func TestSystemPromptNamesTheKnowledgeTool(t *testing.T) {
 	sp := systemPrompt
-	if !strings.Contains(sp, "- knowledge: ") || !strings.Contains(sp, "Taste and agenda:") ||
-		!strings.Contains(sp, "Three sections") || strings.Contains(sp+demandGuide, "GOAL") {
+	if !strings.Contains(sp, "- knowledge: ") || !strings.Contains(sp, "Taste and knowledge:") ||
+		!strings.Contains(sp, "TASTE.md holds project preferences and wins conflicts") ||
+		strings.Contains(sp+demandGuide, "AGENDA.md") || strings.Contains(sp+demandGuide, "GOAL") {
 		t.Fatal("system prompt doesn't describe the knowledge tool")
 	}
 	found := false

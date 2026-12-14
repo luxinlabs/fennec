@@ -35,10 +35,13 @@ func TestDemandTool(t *testing.T) {
 // recent conversation and threads itself rather than using regex candidates.
 func TestSystemPromptHasTheDemandGuide(t *testing.T) {
 	prompt := withReviewGuide("x\nWhen the person answers a thread's question here, y")
-	for _, want := range []string{"Spotting missed work:", "demand action=propose", "Record actionable work in AGENDA.md"} {
+	for _, want := range []string{"Spotting missed work:", "demand action=propose", "thread action=create", "release prerequisites"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt lacks %q", want)
 		}
+	}
+	if strings.Contains(prompt, "AGENDA.md") {
+		t.Fatal("demand guide restored the removed roadmap (FEN-1378)")
 	}
 }
 

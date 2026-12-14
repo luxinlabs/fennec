@@ -16,9 +16,10 @@ func TestPropertyWorkSessionsFollowChangesPromptly(t *testing.T) {
 	const settle, maxWait, minGap = 5, 15, 10
 	proptest.Run(t, 4, func(t *testing.T, r *rand.Rand) {
 		runner, store, project, now, _ := agendaRunner(t, QuotaTight)
-		withAgenda(t, store, project, testAgenda)
 		start := *now
-		var changes []int
+		// Include the initial activity in the model too. withAgenda now posts
+		// a message (FEN-1378), which itself must get a settled work session.
+		changes := []int{0}
 		for i := 1 + r.Intn(6); i > 0; i-- {
 			changes = append(changes, 1+r.Intn(40))
 		}
