@@ -118,7 +118,12 @@ func TestTerminalChannelLoopReconnectsWhenNetworkProvesReachable(t *testing.T) {
 			return nil, errors.New("dial tcp: i/o timeout")
 		},
 	}
-	channel.start()
+	done := channel.start()
+	t.Cleanup(func() {
+		// Drain the reconnect attempt before restoring the shared backoff knobs.
+		cancel()
+		<-done
+	})
 	<-dialed
 	// Let the loop settle into its minute-long backoff wait.
 	time.Sleep(50 * time.Millisecond)
