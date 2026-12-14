@@ -141,6 +141,15 @@ func Enabled() bool {
 	return global.isEnabled()
 }
 
+// Reload refreshes the cached switch and drops queued events when disabled.
+// It does not cancel a batch already taken by flush or an in-flight request.
+func Reload() {
+	global.mu.Lock()
+	global.checkedAt = time.Time{}
+	global.mu.Unlock()
+	global.isEnabled()
+}
+
 // Flush sends what is queued now and waits for it (up to ctx).
 func Flush(ctx context.Context) {
 	global.flush(ctx)

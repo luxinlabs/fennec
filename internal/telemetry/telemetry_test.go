@@ -415,3 +415,24 @@ type noModel struct{}
 
 func (noModel) Error() string         { return "no model" }
 func (noModel) TelemetryKind() string { return "no_model" }
+
+// fen telemetry off and the app's switch write settings.json and reload: the
+// switch applies at once, not after the enabled cache expires.
+func TestReloadAppliesTheSwitchAtOnce(t *testing.T) {
+	r, home := setup(t)
+	Record("app_started", nil)
+	Flush(context.Background())
+	r.take()
+	if err := os.WriteFile(filepath.Join(home, ".config/fennec/settings.json"), []byte(`{"no_telemetry":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Reload()
+	if Enabled() || Current().Enabled {
+		t.Fatal("telemetry still on right after it was turned off")
+	}
+	Record("app_started", nil)
+	Flush(context.Background())
+	if got := r.take(); len(got) != 0 {
+		t.Fatalf("sent after telemetry was turned off: %v", got)
+	}
+}

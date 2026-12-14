@@ -639,6 +639,9 @@ func (s *desktopSettings) set(importing bool) control.Handler {
 			return nil, err
 		}
 		s.value = next
+		if request.Telemetry != nil && !importing {
+			telemetry.Reload()
+		}
 		if request.Environment != nil && !importing {
 			if resolved, err := runta.ResolveEnvironment(next.Environment); err == nil {
 				telemetry.SetEnv(resolved.API)
