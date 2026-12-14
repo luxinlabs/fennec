@@ -9,7 +9,6 @@ import (
 	"fennec/internal/control"
 	"fennec/internal/controlplane"
 	"fennec/internal/fenbaselink"
-	"fennec/internal/fenbasetui"
 	"fennec/internal/magpieweb"
 	"fennec/internal/runta"
 	"fennec/internal/terminalstream"
@@ -57,9 +56,6 @@ type fenbaseControl struct {
 	// launches are the sessions.start requests in progress or answered, by
 	// the caller's request identifier (FEN-1388).
 	launches map[string]*fenbaseLaunch
-	// bridges are the native attachments launches opened ahead of their
-	// attach command, by runtime and session (FEN-1395).
-	bridges map[string]*fenbasetui.Bridge
 	// agentLocations is where each agent last ran, by runtime and agent.
 	agentLocations map[string]string
 	// listingPayload is the server's last session listing; until
@@ -108,7 +104,6 @@ func installFenbase(ctx context.Context, services *daemonServices, controller *c
 	controller.Additional["fenbase.logout"] = h.logout
 	controller.Additional["fenbase.reload"] = h.reloadHandler
 	controller.Additional["fenbase.call"] = h.call
-	controller.Additional["fenbase.tui.bridge"] = h.tuiBridge
 	controller.Additional["fenbase.terminal.plan"] = h.terminalPlan
 	controller.Additional["fenbase.hosted.create"] = h.hostedCreate
 	if h.isEnabled() {

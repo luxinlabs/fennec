@@ -85,7 +85,6 @@ type Host struct {
 	started        time.Time
 	freshThread    bool
 	nativeSocket   string
-	nativeClients  int
 	nativeTurn     bool
 	terminal       *hostTerminal
 }
@@ -775,12 +774,6 @@ func (host *Host) Stop() {
 }
 
 func (host *Host) clientRequest(id any, method string, _ any) {
-	host.mu.Lock()
-	nativeUI := host.protocol == "codex" && host.nativeClients > 0
-	host.mu.Unlock()
-	if nativeUI {
-		return
-	} // The native UI answers interactive server requests.
 	if err := host.authorized(); err != nil {
 		host.write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": "session authority revoked"}})
 		return

@@ -19,7 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/google/uuid"
 )
 
@@ -348,47 +347,4 @@ func (terminal *hostTerminal) syncHistory() {
 			return
 		}
 	}
-}
-
-// hc creates the first paint from its terminal state and owns all history.
-// This PTY belongs only to the attach client; closing it never kills the agent.
-func (terminal *hostTerminal) attach() (*serverTerminal, error) {
-	command := terminal.core.command("attach", "--history", "10000", terminal.address)
-	file, err := pty.StartWithSize(command, &pty.Winsize{Cols: 120, Rows: 40})
-	if err != nil {
-		return nil, err
-	}
-	attached := &serverTerminal{file: file, command: command, changed: make(chan struct{})}
-	go func() {
-		buffer := make([]byte, 16384)
-		for {
-			count, err := file.Read(buffer)
-			if count > 0 {
-				attached.mu.Lock()
-				attached.output = append(attached.output, buffer[:count]...)
-				if extra := len(attached.output) - terminalBacklog; extra > 0 {
-					attached.output = append([]byte(nil), attached.output[extra:]...)
-					attached.base += int64(extra)
-				}
-				close(attached.changed)
-				attached.changed = make(chan struct{})
-				attached.mu.Unlock()
-			}
-			if err != nil {
-				break
-			}
-		}
-		code := 0
-		if command.Wait() != nil {
-			code = 1
-		}
-		file.Close()
-		attached.mu.Lock()
-		attached.exited = true
-		attached.code = code
-		close(attached.changed)
-		attached.changed = make(chan struct{})
-		attached.mu.Unlock()
-	}()
-	return attached, nil
 }

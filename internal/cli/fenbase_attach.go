@@ -65,21 +65,15 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	native := !*jsonOutput && *after == 0
-	// FEN-1395: a session the daemon just launched already has its native
-	// attachment open on the daemon's connection; use it before anything
-	// that costs a round trip or a new connection.
+	// FEN-1395: a session on the server is viewed through Fennec's terminal
+	// stream on the daemon's connection, like a session on a Fennec cloud
+	// computer.
 	if native {
-		// FEN-1395: a session on the server is viewed through Fennec's
-		// terminal stream on the daemon's connection, like a session on a
-		// Fennec cloud computer.
 		if plan, handled, err := fenbaseStreamPlan(ctx, fenbasePlanRequest{Context: settings.Context, Session: session}); handled {
 			if err != nil {
 				return err
 			}
 			return runFenbaseStream(home, settings.Context, plan, func() {})
-		}
-		if handled, err := fenbaseDaemonAttach(ctx, home, settings.Context, session, true, input, output); handled {
-			return err
 		}
 	}
 	// Local Fenbase sessions use the same persistent terminal core as Fennec.
@@ -108,12 +102,8 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, os.Stderr
 		return cmd.Run()
 	}
-	// A session on the server: the daemon opens its native attachment on the
-	// connection it already has, which spares this command its own tunnel.
 	if native {
-		if handled, err := fenbaseDaemonAttach(ctx, home, settings.Context, session, false, input, output); handled {
-			return err
-		}
+		return errors.New("this session's terminal is reached through the Fennec daemon: check that Fennec is running and connected to this Fenbase server, and that the server is up to date")
 	}
 	link, err := fenbaselink.New(settings)
 	if err != nil {
@@ -121,11 +111,8 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 	}
 	link.Start(ctx)
 	defer link.Close()
-	if !*jsonOutput && *after != 0 {
-		return errors.New("event cursors require --json; native TUI attach restores the session itself")
-	}
 	if !*jsonOutput {
-		return fenbaseNativeAttach(ctx, link, home, settings.Context, session, input, output)
+		return errors.New("event cursors require --json; attaching restores the session itself")
 	}
 	diagnostics := output
 	if *jsonOutput {

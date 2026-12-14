@@ -737,24 +737,12 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 	if err != nil {
 		return nil, true, err
 	}
-	createParams := map[string]any{"harness": agent, "native_ui": true, "request_id": request}
-	// FEN-1395: on a server that serves Fennec's terminal stream every agent
-	// runs its own terminal UI there; the attach command views it.
-	if streamCtx, cancel := h.operationContext(ctx, runCtx, 10*time.Second); h.fenbaseStreams(streamCtx, link) {
-		cancel()
-		createParams["terminal_ui"] = true
-	} else {
-		cancel()
-	}
-	if model != "" {
-		createParams["model"] = model
-	}
-	if project != "" {
-		createParams["project"] = project
-	}
+	// The agent runs its own terminal UI on the server; the attach command
+	// views it through Fennec's terminal stream (FEN-1395).
+	createParams := map[string]any{"harness": agent, "native_ui": true, "terminal_ui": true, "request_id": request}
 	callCtx, cancel := h.operationContext(ctx, runCtx, 30*time.Second)
 	defer cancel()
-	created, launched, err := h.launchFenbase(callCtx, runCtx, link, runtimeID, agent, createParams)
+	created, launched, err := h.launchFenbase(callCtx, link, createParams)
 	if err != nil && located != nil {
 		// The server refuses to host an agent that now runs on this Mac.
 		select {
@@ -814,9 +802,6 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 		select {
 		case location := <-located:
 			if location == "local" {
-				if bridge := h.takeBridge(runtimeID, created.ID); bridge != nil {
-					bridge.Close()
-				}
 				h.discardFailedLaunch(link, runCtx, created.ID, createParams)
 				return startLocal()
 			}
