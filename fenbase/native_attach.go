@@ -276,8 +276,8 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 	thread := attachment.host.remote
 	attachment.host.mu.Unlock()
 	switch method {
-	case "initialize", "initialized", "model/list", "account/read", "account/rateLimits/read", "config/read", "configRequirements/read", "mcpServerStatus/list", "skills/list", "plugin/list", "experimentalFeature/list", "collaborationMode/list":
-	case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list", "thread/name/set", "turn/start", "turn/steer", "turn/interrupt", "thread/compact/start", "thread/unsubscribe":
+	case "initialize", "initialized", "model/list", "modelProvider/list", "account/read", "account/rateLimits/read", "config/read", "configRequirements/read", "mcpServerStatus/list", "skills/list", "plugin/list", "experimentalFeature/list", "collaborationMode/list":
+	case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list", "thread/name/set", "thread/settings/update", "turn/start", "turn/steer", "turn/interrupt", "thread/compact/start", "thread/unsubscribe":
 		var requested string
 		json.Unmarshal(params["threadId"], &requested)
 		if requested != thread {
@@ -285,7 +285,7 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 		}
 		// Never accept alternate history/path or execution-policy overrides from
 		// local configuration. The server already prepared this session's policy.
-		for _, key := range []string{"path", "history", "cwd", "sandbox", "sandboxPolicy", "approvalPolicy", "config", "baseInstructions", "developerInstructions", "permissions", "permissionProfile"} {
+		for _, key := range []string{"path", "history", "cwd", "environments", "sandbox", "sandboxPolicy", "approvalPolicy", "approvalsReviewer", "config", "baseInstructions", "developerInstructions", "permissions", "permissionProfile"} {
 			delete(params, key)
 		}
 	default:
