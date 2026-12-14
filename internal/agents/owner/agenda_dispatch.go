@@ -1,7 +1,10 @@
 package owner
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,6 +39,68 @@ func dispatchCapacityGap(minGap time.Duration, sessions []board.AgendaSession) t
 		gap = min(gap*2, maxDispatchNoopBackoff)
 	}
 	return gap
+}
+
+// patrolState is the project's state that a capacity wake compares with the
+// last work session's (FEN-1383): spare capacity alone, however long it
+// lasts, wakes nobody while the channel, the threads and the knowledge
+// notes are as that session found them. A stalled thread differs from a
+// running one, so a stall is a change too.
+func (r Runner) patrolState(project string) board.AgendaPatrol {
+	var seen board.AgendaPatrol
+	if c, err := r.Store.Main(project); err == nil {
+		for _, m := range c.Messages {
+			if m.Agent || m.Wake != nil && m.Wake.Ingestion == board.AgendaName {
+				continue
+			}
+			seen.Message = max(seen.Message, m.ID)
+		}
+	}
+	if list, err := r.Store.Requests(project); err == nil {
+		states := make([]string, 0, len(list))
+		for _, s := range list {
+			states = append(states, fmt.Sprintf("%08d:%s:%t", s.Number, s.Status, s.Stalled()))
+		}
+		sort.Strings(states)
+		seen.Threads = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(states, ";"))))[:16]
+	}
+	seen.Knowledge = knowledgeStamp(r.Store.KnowledgePath(project))
+	return seen
+}
+
+// knowledgeStamp changes whenever a knowledge note is written, added or
+// removed: a digest of the notes' names, sizes and modification times.
+func knowledgeStamp(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			fmt.Fprintf(&b, "%s:%d.%d;", e.Name(), info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.String())))[:16]
+}
+
+// patrolKnowledgeSeen keeps the owner agent's own knowledge edits from
+// counting as a change for the next capacity wake (FEN-1383).
+func patrolKnowledgeSeen(store Board, project string) {
+	book, err := store.WatcherBook(project)
+	if err != nil || book.Agenda == nil || book.Agenda.Patrol == nil {
+		return
+	}
+	stamp := knowledgeStamp(store.KnowledgePath(project))
+	_, _ = store.ChangeAgenda(project, func(agenda *board.AgendaBook) error {
+		if agenda.Patrol != nil {
+			agenda.Patrol.Knowledge = stamp
+		}
+		return nil
+	})
 }
 
 func agendaCandidates(body string) int {

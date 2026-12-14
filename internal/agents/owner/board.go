@@ -141,6 +141,8 @@ type KnowledgeBoard interface {
 	KnowledgeDoc(project, id string) (board.Concept, string, error)
 	KnowledgeChanges(project, id string) ([]board.KnowledgeChange, error)
 	EditKnowledge(project string, e board.KnowledgeEdit) (board.Concept, board.KnowledgeChange, error)
+	// KnowledgePath is the directory of the project's knowledge notes.
+	KnowledgePath(project string) string
 }
 
 // UsageBoard is what is left of the subscriptions the agents run on

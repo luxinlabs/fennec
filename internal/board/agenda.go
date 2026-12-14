@@ -81,6 +81,9 @@ type AgendaSession struct {
 // AgendaBook is the work sessions' state.
 type AgendaBook struct {
 	Dispatch *AgendaDispatch `json:"dispatch,omitempty"`
+	// Patrol is what the last work session saw (FEN-1383): spare dispatch
+	// capacity wakes another one only after this differs.
+	Patrol *AgendaPatrol `json:"patrol,omitempty"`
 	// Last is the last session (quiet or not); Woke the last one that woke
 	// the owner agent: what changed since then decides whether the next
 	// one does.
@@ -97,6 +100,17 @@ type AgendaBook struct {
 	// and OnboardAnswered when the person submitted the onboarding form.
 	Onboarded       time.Time `json:"onboarded,omitzero"`
 	OnboardAnswered time.Time `json:"onboard_answered,omitzero"`
+}
+
+// AgendaPatrol is the project's state as a work session found it
+// (FEN-1383): the newest channel message that is neither the owner agent's
+// nor a work session's own wake (the person's messages, thread events and
+// trigger fires), a digest of every thread's status and whether it stalled,
+// and a digest of the knowledge notes' file stats (AGENDA.md included).
+type AgendaPatrol struct {
+	Message   int    `json:"message"`
+	Threads   string `json:"threads"`
+	Knowledge string `json:"knowledge"`
 }
 
 type AgendaDispatch struct {

@@ -130,6 +130,7 @@ func (t Tools) knowledge(raw json.RawMessage) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		patrolKnowledgeSeen(t.Store, t.Project)
 		// FEN-1238: once a project's AGENDA.md has passed roadmap-v2 review,
 		// keep a.Reviewed in sync with subsequent well-formed edits by the
 		// owner so normal Roadmap updates do not re-trigger format rewrites.

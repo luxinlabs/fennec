@@ -18,7 +18,8 @@ import (
 // Work sessions (FEN-471, #648, #650, #652, #654, #686): besides events,
 // the owner agent keeps moving its agenda (AGENDA.md) forward, around the
 // clock. Changes are coalesced; unused dispatch capacity also wakes a
-// session after ten minutes even when nothing changes.
+// session after ten minutes, but only when the channel, the threads or the
+// knowledge notes are not as the last session found them (FEN-1383).
 //
 //  1. Every minute, per project, a few stats (the threads' directory, the
 //     channel, the triggers' feed and declarations) tell whether anything
@@ -195,7 +196,10 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 		why = append(why, "daily summary")
 	}
 	capacityGap := dispatchCapacityGap(r.Agenda.minGap(), a.Sessions)
-	if !dispatch.IdleSince.IsZero() && now.Sub(dispatch.IdleSince) >= dispatchGap && now.Sub(a.Woke) >= capacityGap && !r.dispatchPending(project) {
+	// FEN-1383: spare capacity wakes a session only when the project is not
+	// as the last session found it; idle time alone never does.
+	seen := r.patrolState(project)
+	if (a.Patrol == nil || *a.Patrol != seen) && !dispatch.IdleSince.IsZero() && now.Sub(dispatch.IdleSince) >= dispatchGap && now.Sub(a.Woke) >= capacityGap && !r.dispatchPending(project) {
 		why = append(why, "unused dispatch capacity")
 	}
 	// FEN-484 / FEN-919 / FEN-926: an agenda not yet in the three-section
@@ -253,6 +257,7 @@ func (r Runner) agendaIfDue(project string, m *agendaMem, now time.Time) (time.T
 	why = append(why, changed...)
 	if _, err := r.Store.ChangeAgenda(project, func(b *board.AgendaBook) error {
 		b.Last, b.Woke = now, now
+		b.Patrol = &seen
 		if reformat {
 			b.Reformat = now
 			b.ReviewRequested = reviewRevision
