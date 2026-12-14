@@ -17,7 +17,7 @@ const rightPaths = [
 
 export default function MagpieArchitecture() {
   return (
-    <figure className="magpie-architecture" aria-label="Optional model routing with Magpie, a component of Fennec, connecting your agents to your providers">
+    <figure className="magpie-architecture" aria-label="Optional model routing with the built-in LLM gateway, a component of Fennec, connecting your agents to your providers">
       <div className="magpie-grid">
         <div className="magpie-col magpie-col-agents">
           <div className="magpie-col-label">YOUR AGENTS</div>
@@ -59,8 +59,8 @@ export default function MagpieArchitecture() {
           <div className="magpie-fennec">
             <span className="magpie-fennec-legend"><img src="/fennec.svg" width="16" height="16" alt=""/>Fennec</span>
             <div className="magpie-hub">
-              <div className="magpie-hub-brand"><img className="magpie-bird" src="/icons/magpie.svg" width="22" height="22" alt=""/><strong>magpie</strong></div>
-              <ul className="magpie-components" aria-label="Magpie components">
+              <div className="magpie-hub-brand"><img className="magpie-bird" src="/icons/magpie.svg" width="22" height="22" alt=""/><strong>LLM Gateway</strong></div>
+              <ul className="magpie-components" aria-label="Gateway components">
                 <li><Network aria-hidden="true"/>Gateway</li>
                 <li><Route aria-hidden="true"/>Routing</li>
                 <li><Puzzle aria-hidden="true"/>Plugins</li>

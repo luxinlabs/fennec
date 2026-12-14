@@ -114,7 +114,7 @@ export default function Home() {
       </section>}
 
       {showRouting && <section className="landing-routing" id="model-routing" aria-labelledby="routing-title" data-reveal>
-        <div className="landing-section-heading"><h2 id="routing-title">Any agent. Any provider.<br/><span>Optional routing with Magpie.</span></h2></div>
+        <div className="landing-section-heading"><h2 id="routing-title">Any agent. Any provider.<br/><span>Optional LLM gateway routing.</span></h2></div>
         <MagpieArchitecture/>
       </section>}
 
@@ -122,7 +122,7 @@ export default function Home() {
 
       <section className="faq-section" id="faq" data-reveal><h2>A few things to know.</h2><div>{([
         ['Which agents does it support?', 'Cloud execution is available for ' + agents.map(a => a.name).join(', ') + '. Cursor CLI uses cursor-agent; your Cursor editor command stays unchanged.'],
-        ['Can I use my existing model account?', 'Yes. Fennec synchronizes supported native agent credentials into isolated cloud configuration. Magpie is optional for model routing and selection. Cursor CLI uses its native account. For OpenCode 2 accounts, use Magpie: credentials stored only in its database are not yet synchronized.'],
+        ['Can I use my existing model account?', 'Yes. Fennec synchronizes supported native agent credentials into isolated cloud configuration. The built-in LLM gateway is optional for model routing and selection. Cursor CLI uses its native account. For OpenCode 2 accounts, use the built-in gateway: credentials stored only in its database are not yet synchronized.'],
         ['Where does the work actually run?', 'The agent loop (model calls and orchestration) runs on the cloud computer, or on a self-hosted Linux server. Most of the workload, including commands, builds, and file reads and writes, runs on your own machines: your Mac and any connected worker computers.'],
         ['What happens when I close my Mac?', 'The cloud session keeps running while its cloud computer is available. Work that already has its files and dependencies in the cloud can continue. Steps that need your Mac wait until it reconnects.'],
         ['Are my files automatically mirrored?', 'No. Your starting directory provides context; it is not permission to copy your entire home folder. The agent selects task-relevant files, works in a cloud checkout, and reconciles changes back to your Mac.'],

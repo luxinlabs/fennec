@@ -135,13 +135,11 @@ Agent 能使用 Mac 上的哪些檔案和工具，由你決定：**Ask for appro
 
 ### 自選模型
 
-預設使用各 Agent 自己的帳號。在 **設定** 中開啟 **Magpie**，就能改用 API Key、其他訂閱或本機模型。
-
-[了解 Magpie](https://usemagpie.ai)
+預設使用各 Agent 自己的帳號。透過內建 **LLM gateway**，也能改用 API Key、其他訂閱或本機模型。
 
 </td>
 <td width="54%">
-  <img src="images/feature-magpie.png" alt="Magpie 模型路由架構圖：將程式開發 Agent 連接至 API Key、訂閱與本機模型" width="100%" />
+  <img src="images/feature-magpie.png" alt="LLM gateway 模型路由架構圖：將程式開發 Agent 連接至 API Key、訂閱與本機模型" width="100%" />
 </td>
 </tr>
 </table>
@@ -221,7 +219,7 @@ Install and sign in to Fennec (`fen` CLI):
 fen cloud byoc deploy you@your-server
 ```
 
-雲端電腦的 SSH 連接埠（2222）預設在伺服器的所有網路介面上開放。伺服器有公網位址時，請用防火牆或私有網路保護這個連接埠，或加上 `--bind <伺服器 IP>` 只在一個位址上開放。Magpie 需要 Runta Cloud：自託管的雲端電腦上，各 Agent 使用自己的帳號。
+雲端電腦的 SSH 連接埠（2222）預設在伺服器的所有網路介面上開放。伺服器有公網位址時，請用防火牆或私有網路保護這個連接埠，或加上 `--bind <伺服器 IP>` 只在一個位址上開放。內建 LLM gateway 需要 Runta Cloud：自託管的雲端電腦上，各 Agent 使用自己的帳號。
 
 詳見[自架部署指南](https://runfennec.com/self-hosted/)。
 

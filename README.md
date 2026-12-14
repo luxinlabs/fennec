@@ -135,13 +135,11 @@ Add a spare MacBook, Mac mini or Linux box under **Computers** › **Worker comp
 
 ### Choose Your Models
 
-Agents use their own accounts by default. Turn on **Magpie** in **Settings** to use API keys, other subscriptions or local models.
-
-[About Magpie](https://usemagpie.ai)
+Agents use their own accounts by default. Use the built-in **LLM gateway** to connect API keys, other subscriptions or local models.
 
 </td>
 <td width="54%">
-  <img src="docs/images/feature-magpie.png" alt="Magpie routing diagram connecting coding agents to API keys, subscriptions, and local models" width="100%" />
+  <img src="docs/images/feature-magpie.png" alt="LLM gateway routing diagram connecting coding agents to API keys, subscriptions, and local models" width="100%" />
 </td>
 </tr>
 </table>
@@ -254,7 +252,7 @@ Run the cloud computer on your own Linux server with Docker and SSH. No Runta ac
 fen cloud byoc deploy you@your-server
 ```
 
-The computer's SSH port (2222) is open on every network interface of the server. If the server has a public address, keep the port behind a firewall or on a private network, or add `--bind <server-ip>` to open it on one address only. Magpie needs Runta Cloud: on a self-hosted computer, agents use their own accounts.
+The computer's SSH port (2222) is open on every network interface of the server. If the server has a public address, keep the port behind a firewall or on a private network, or add `--bind <server-ip>` to open it on one address only. The built-in LLM gateway needs Runta Cloud: on a self-hosted computer, agents use their own accounts.
 
 See the [self-hosting guide](https://runfennec.com/self-hosted/) for details.
 

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="920" viewBox="0 0 1600 920" role="img" aria-label="Fenbase vs. LLM Gateway comparison" aria-describedby="description">
-  <desc id="description">Comparison between an LLM Gateway (such as LiteLLM or Magpie) and Fenbase. An LLM gateway is a stateless proxy for model calls (routing, model switching, keys, rate limits, billing, caching). Fenbase is a stateful, always-on home for agents that hosts agent processes, persists workspaces and trajectories, manages tool execution over SSH on connected machines or Runta VMs with sandbox isolation, supports multi-device session access, and includes LLM gateway capabilities via built-in Magpie.</desc>
+  <desc id="description">Comparison between an LLM Gateway (such as LiteLLM or OpenRouter) and Fenbase. An LLM gateway is a stateless proxy for model calls (routing, model switching, keys, rate limits, billing, caching). Fenbase is a stateful, always-on home for agents that hosts agent processes, persists workspaces and trajectories, manages tool execution over SSH on connected machines or Runta VMs with sandbox isolation, supports multi-device session access, and includes LLM gateway capabilities via a built-in gateway.</desc>
   <defs>
     <clipPath id="table-clip">
       <rect x="64" y="132" width="1472" height="740" rx="20"/>
@@ -56,10 +56,10 @@
     <text x="92" y="179" class="section">CAPABILITY</text>
 
     <text x="388" y="168" class="col-title">LLM Gateway</text>
-    <text x="388" y="193" class="col-sub">LiteLLM, Magpie, …</text>
+    <text x="388" y="193" class="col-sub">LiteLLM, OpenRouter, …</text>
 
     <text x="976" y="168" class="col-title">Fenbase</text>
-    <text x="976" y="193" class="col-sub">Built-in Magpie · Runs on Runta</text>
+    <text x="976" y="193" class="col-sub">Managed agent service · Runs on Runta</text>
 
     <!-- Row 1: State (y=216..298) -->
     <text x="92" y="263" class="dim">State</text>
@@ -86,7 +86,7 @@
     <text x="388" y="441" class="detail">Routing, model switching, keys, rate limits, billing, caching</text>
 
     <circle cx="982" cy="409" r="4.5" class="dot-yes"/>
-    <text x="998" y="415" class="val">Included (built-in Magpie)</text>
+    <text x="998" y="415" class="val">Included (built-in gateway)</text>
     <text x="976" y="441" class="detail">Same gateway capabilities built in; external gateway optional</text>
 
     <!-- Row 4: Agent processes (y=462..544) -->

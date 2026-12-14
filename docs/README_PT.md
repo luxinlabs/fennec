@@ -135,13 +135,11 @@ Adicione um MacBook, um Mac mini ou uma máquina Linux sem uso em **Computers** 
 
 ### Escolha seus modelos
 
-Por padrão, cada agente usa a própria conta. Ative o **Magpie** em **Settings** para usar chaves de API, outras assinaturas ou modelos locais.
-
-[Sobre o Magpie](https://usemagpie.ai)
+Por padrão, cada agente usa a própria conta. Use o **LLM gateway** integrado para conectar chaves de API, outras assinaturas ou modelos locais.
 
 </td>
 <td width="54%">
-  <img src="images/feature-magpie.png" alt="Diagrama de roteamento do Magpie conectando agentes de código a chaves de API, assinaturas e modelos locais" width="100%" />
+  <img src="images/feature-magpie.png" alt="Diagrama de roteamento do LLM gateway conectando agentes de código a chaves de API, assinaturas e modelos locais" width="100%" />
 </td>
 </tr>
 </table>
@@ -221,7 +219,7 @@ Rode o computador na nuvem no seu próprio servidor Linux com Docker e SSH. Não
 fen cloud byoc deploy you@your-server
 ```
 
-A porta SSH do computador (2222) fica aberta em todas as interfaces de rede do servidor. Se o servidor tiver um endereço público, proteja a porta com um firewall ou uma rede privada, ou adicione `--bind <ip-do-servidor>` para abri-la em um único endereço. O Magpie precisa do Runta Cloud: em um computador auto-hospedado, os agentes usam as próprias contas.
+A porta SSH do computador (2222) fica aberta em todas as interfaces de rede do servidor. Se o servidor tiver um endereço público, proteja a porta com um firewall ou uma rede privada, ou adicione `--bind <ip-do-servidor>` para abri-la em um único endereço. O LLM gateway integrado precisa do Runta Cloud: em um computador auto-hospedado, os agentes usam as próprias contas.
 
 Veja o [guia de auto-hospedagem](https://runfennec.com/self-hosted/) para detalhes.
 

@@ -118,12 +118,12 @@ After a `fen cloud byoc deploy`, the status also lists `listen`: the server
 addresses and port the SSH port is published on (`0.0.0.0:2222` means every
 interface). A computer paired by hand has no `listen` entry.
 
-## Magpie
+## LLM Gateway
 
-Magpie needs Runta Cloud. The image runs without systemd, which Fennec uses to
-keep Magpie running, so a self-hosted computer never installs or starts it.
+The built-in LLM gateway needs Runta Cloud. The image runs without systemd, which Fennec uses to
+keep the gateway running, so a self-hosted computer never installs or starts it.
 This is not an error: agents use their own accounts, `fen cloud byoc status`
-reports `"magpie": "unavailable"`, and Providers says Magpie is not available
+reports `"magpie": "unavailable"`, and Providers says the gateway is not available
 on this computer.
 
 ## Notes

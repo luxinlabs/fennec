@@ -135,13 +135,11 @@ iPhone에서 모든 세션을 보고, 답변과 명령을 따라가고, 에이�
 
 ### 모델 선택
 
-기본적으로 각 에이전트의 자체 계정을 씁니다. **설정**에서 **Magpie**를 켜면 API 키, 다른 구독, 로컬 모델도 쓸 수 있습니다.
-
-[Magpie 알아보기](https://usemagpie.ai)
+기본적으로 각 에이전트의 자체 계정을 씁니다. 내장 **LLM gateway**를 쓰면 API 키, 다른 구독, 로컬 모델도 쓸 수 있습니다.
 
 </td>
 <td width="54%">
-  <img src="images/feature-magpie.png" alt="코딩 에이전트를 API 키, 구독, 로컬 모델에 연결하는 Magpie 라우팅 다이어그램" width="100%" />
+  <img src="images/feature-magpie.png" alt="코딩 에이전트를 API 키, 구독, 로컬 모델에 연결하는 LLM gateway 라우팅 다이어그램" width="100%" />
 </td>
 </tr>
 </table>
@@ -221,7 +219,7 @@ Docker와 SSH가 있는 Linux 서버에서 클라우드 컴퓨터를 직접 운�
 fen cloud byoc deploy you@your-server
 ```
 
-클라우드 컴퓨터의 SSH 포트(2222)는 서버의 모든 네트워크 인터페이스에서 열립니다. 서버에 공인 주소가 있다면 방화벽이나 사설 네트워크로 포트를 보호하거나, `--bind <서버 IP>`를 붙여 한 주소에서만 여세요. Magpie는 Runta Cloud가 필요합니다. 직접 운영하는 컴퓨터에서는 각 에이전트가 자신의 계정을 사용합니다.
+클라우드 컴퓨터의 SSH 포트(2222)는 서버의 모든 네트워크 인터페이스에서 열립니다. 서버에 공인 주소가 있다면 방화벽이나 사설 네트워크로 포트를 보호하거나, `--bind <서버 IP>`를 붙여 한 주소에서만 여세요. 내장 LLM gateway는 Runta Cloud가 필요합니다. 직접 운영하는 컴퓨터에서는 각 에이전트가 자신의 계정을 사용합니다.
 
 자세한 내용은 [셀프 호스팅 가이드](https://runfennec.com/self-hosted/)를 참고하세요.
 
