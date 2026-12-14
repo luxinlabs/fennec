@@ -130,11 +130,56 @@ func waitReady(ctx context.Context, read func(any) error) error {
 	}
 }
 
+// firstAttempt bounds one attempt to connect (FEN-1395). An attempt begun
+// while packets are silently dropped used to hang for its whole handshake
+// timeout, 20 to 45 seconds, after the path was back. Connecting through the
+// gateway takes about 4 seconds; an attempt that runs out of time is given
+// twice as long the next time, up to lastAttempt, so a slow connection is
+// not cancelled for ever.
+var (
+	firstAttempt = 10 * time.Second
+	lastAttempt  = 20 * time.Second
+)
+
+// dialWithin is dialTarget given up after limit. The abandoned attempt ends
+// by itself; a connection it still makes is closed.
+func dialWithin(ctx context.Context, limit time.Duration, settings Settings, target fenbase.ConnectionURI) (*fenbase.Client, error) {
+	attempt, cancel := context.WithTimeout(ctx, limit)
+	type outcome struct {
+		client *fenbase.Client
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		client, err := dialTarget(attempt, settings, target)
+		done <- outcome{client, err}
+	}()
+	select {
+	case result := <-done:
+		cancel()
+		return result.client, result.err
+	case <-attempt.Done():
+		cancel()
+		go func() {
+			if result := <-done; result.client != nil {
+				result.client.Close()
+			}
+		}()
+		return nil, attempt.Err()
+	}
+}
+
 func (link *Link) run(ctx context.Context) {
 	delay := firstRetry
+	limit := firstAttempt
 	for ctx.Err() == nil {
 		link.set(StateConnecting, nil, nil)
-		client, err := dialTarget(ctx, link.settings, link.target)
+		client, err := dialWithin(ctx, limit, link.settings, link.target)
+		if errors.Is(err, context.DeadlineExceeded) {
+			limit = min(2*limit, lastAttempt)
+		} else {
+			limit = firstAttempt
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				break

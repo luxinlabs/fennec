@@ -2207,7 +2207,7 @@ fn find_input_style() -> InputEditorStyle {
     }
 }
 
-fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, window: &mut Window, cx: &mut App) {
+fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, timed: bool, window: &mut Window, cx: &mut App) {
     crate::bench::count(&crate::bench::GRID);
     let mut g = grid.borrow_mut();
     let cell = g.cell;
@@ -2467,6 +2467,9 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, w
             g.track = Some(lane);
         }
     }
+    if timed {
+        crate::app::startup_cache::session_painted(&frame.rows);
+    }
 }
 
 /// OS text input (AltGr, Pinyin, Japanese, Korean, dead keys) types here.
@@ -2563,6 +2566,8 @@ impl Render for TerminalView {
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
+        // FEN-1395: a followed New session reports when its text is painted.
+        let timed = crate::app::startup_cache::session_timed(&self.address);
         let selection_view = cx.entity().downgrade();
         let (input_focus, input_view) = (self.focus.clone(), cx.entity());
         let language = crate::i18n::language();
@@ -2717,7 +2722,7 @@ impl Render for TerminalView {
                     },
                     move |bounds, _, window, cx| {
                         // The terminal keeps CoreGraphics font smoothing; the rest of the window is drawn without it (FEN-362).
-                        window.with_font_smoothing(true, |window| paint_grid(bounds, &grid_paint, focused, window, cx));
+                        window.with_font_smoothing(true, |window| paint_grid(bounds, &grid_paint, focused, timed, window, cx));
                         let view = selection_view.clone();
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {

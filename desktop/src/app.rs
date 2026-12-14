@@ -1275,6 +1275,7 @@ impl FennecWindow {
             && let Some(s) = self.sessions.iter().find(|s| s.name == name)
         {
             self.starting = None;
+            startup_cache::session_listed(&name);
             self.pending_focus = Some(s.address.clone());
             self.route = Some(Route::Session(s.address.clone()));
         }
@@ -2424,11 +2425,13 @@ impl FennecWindow {
         }
         let origin = self.route.clone();
         self.starting = Some(String::new());
+        startup_cache::session_clicked(&agent);
         cx.notify();
         self._tasks.push(cx.spawn_in(window, async move |this, cx| {
             let started = cx
                 .background_spawn(async move { board::start_session(&agent) })
                 .await;
+            startup_cache::session_started(started.as_ref().ok().map(String::as_str));
             let _ = this.update_in(cx, |this, window, cx| match started {
                 Ok(name) => {
                     this.starting = if this.route == origin {

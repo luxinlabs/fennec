@@ -479,6 +479,7 @@ impl FennecWindow {
         }
         let origin = self.route.clone();
         self.starting = Some(String::new());
+        crate::app::startup_cache::session_clicked(&agent);
         cx.notify();
         self._tasks.push(cx.spawn_in(window, async move |this, cx| {
             let request_context = fenbase_context.clone();
@@ -490,6 +491,7 @@ impl FennecWindow {
                     }
                 })
                 .await;
+            crate::app::startup_cache::session_started(started.as_ref().ok().map(String::as_str));
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.fenbase_active_context() != fenbase_context.as_deref() {
                     return;

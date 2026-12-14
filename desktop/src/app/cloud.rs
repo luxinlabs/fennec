@@ -347,12 +347,16 @@ impl FennecWindow {
                     .or_else(|| std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("fen"))))
                     .ok_or_else(|| anyhow::anyhow!("Fennec command unavailable"))?;
                 let argv = attach_argv(&cli.to_string_lossy(), &session);
+                let viewed = session.name.clone();
                 let record = core.call("terminal.run", json!({
                     "argv":argv,
                     "cwd":std::env::var("HOME").ok(), "keep":false,
                     "env":{"TERM":"xterm-256color","COLORTERM":"truecolor","TERM_PROGRAM":"ghostty","FENNEC_VIEW_STATE":state},
                     "labels":{"fennec.cloud-view":session.name,"fennec.cloud-runtime":bound_runtime,"fennec.view-state":"1"},"display":display
                 }))?;
+                if let Some(address) = record["address"].as_str() {
+                    crate::app::startup_cache::session_view(&viewed, address);
+                }
                 record["address"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("Attach view not confirmed"))
             }).await;
             let stale = matches!(&result, Err(e) if format!("{e:#}").contains("no holder") || format!("{e:#}").contains("is not current"));

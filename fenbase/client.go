@@ -30,6 +30,8 @@ type Client struct {
 	eventBytes atomic.Int64
 	done       chan struct{}
 	next       atomic.Uint64
+	// heard is when the server was last heard, in Unix nanoseconds.
+	heard atomic.Int64
 	// terminals is the connection's terminal stream, once asked for.
 	terminals *linkStream
 }
@@ -159,9 +161,16 @@ func DialWithDialer(ctx context.Context, uri ConnectionURI, netDial func(ctx con
 	// "connected" until TCP gave up, minutes later, while every call timed
 	// out (FEN-1395). The server answers a ping on its own, so silence for
 	// linkSilence means the path is gone and the link closes to reconnect.
+	// keepAlive also watches the silence itself: a connection through the
+	// SSH gateway ignores deadlines, so the read deadline alone never fires
+	// there.
 	conn.SetReadDeadline(time.Now().Add(linkSilence))
-	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(linkSilence)) })
 	client := &Client{conn: conn, Workspace: response.Workspace, pending: map[string]chan Message{}, events: make(chan Message), eventQueue: make(chan Message, 128), done: make(chan struct{})}
+	client.heard.Store(time.Now().UnixNano())
+	conn.SetPongHandler(func(string) error {
+		client.heard.Store(time.Now().UnixNano())
+		return conn.SetReadDeadline(time.Now().Add(linkSilence))
+	})
 	go client.publishEvents()
 	go client.read()
 	go client.keepAlive()
@@ -182,7 +191,7 @@ func (client *Client) keepAlive() {
 		case <-client.done:
 			return
 		case <-ticker.C:
-			if client.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(linkPing)) != nil {
+			if time.Since(time.Unix(0, client.heard.Load())) > linkSilence || client.conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(linkPing)) != nil {
 				client.conn.Close()
 				return
 			}
@@ -198,6 +207,7 @@ func (client *Client) read() {
 		if err != nil {
 			return
 		}
+		client.heard.Store(time.Now().UnixNano())
 		if binary {
 			client.mu.Lock()
 			stream := client.terminals
