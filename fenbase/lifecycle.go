@@ -278,7 +278,8 @@ func (server *Server) forkSession(connection *peer, parent Session, boundary uin
 func (server *Server) workspaceHasActiveSessions(workspaceID string) bool {
 	server.mu.Lock()
 	for _, host := range server.hosts {
-		if host.session.Workspace == workspaceID {
+		// A runtime prepared ahead is nobody's session yet.
+		if host.session.Workspace == workspaceID && !host.spare.Load() {
 			server.mu.Unlock()
 			return true
 		}

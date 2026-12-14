@@ -37,6 +37,10 @@ type Config struct {
 	MaxJobsPerUser   int                      `json:"max_jobs_per_user,omitempty"`
 	Lifecycle        LifecycleConfig          `json:"lifecycle,omitempty"`
 	SSHHosts         []SSHHost                `json:"ssh_hosts,omitempty"`
+	// DisableSpareRuntimes turns off preparing the next native Codex launch
+	// ahead of its request (FEN-1395), which keeps one idle runtime per
+	// person and workspace that launched one.
+	DisableSpareRuntimes bool `json:"disable_spare_runtimes,omitempty"`
 }
 type Message struct {
 	Version   int             `json:"v"`
@@ -106,9 +110,14 @@ type Server struct {
 
 	// notifyMu guards notifyClosed and notifyWG.Add so Close can wait for
 	// every push notification goroutine before the store is closed.
-	notifyMu     sync.Mutex
-	notifyClosed bool
-	notifyWG     sync.WaitGroup
+	// spares are the runtimes prepared ahead of the next launch, by owner,
+	// workspace and agent (FEN-1395).
+	spareMu        sync.Mutex
+	spares         map[string]*spareRuntime
+	sparePreparing map[string]bool
+	notifyMu       sync.Mutex
+	notifyClosed   bool
+	notifyWG       sync.WaitGroup
 }
 
 func NewServer(store *Store, config Config) *Server {
@@ -123,6 +132,7 @@ func (server *Server) Start(ctx context.Context) {
 	}
 	ctx, server.backgroundCancel = context.WithCancel(ctx)
 	runtimeinfo.StartMetricsSampler(ctx)
+	server.removeStaleSpares()
 	server.recoverExecutions()
 	server.backgroundWG.Add(1)
 	go func() { defer server.backgroundWG.Done(); server.maintainLeases(ctx) }()
@@ -605,7 +615,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	case "session.list", "sessions.list":
 		sessions := []Session{}
 		for _, session := range state.Sessions {
-			if session.Workspace == workspace.ID {
+			if session.Workspace == workspace.ID && !session.Spare {
 				sessions = append(sessions, session)
 			}
 		}
@@ -624,6 +634,13 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return nil, errors.New("session.launch starts sessions on the server; a local session is started on its computer")
 		}
 		session, found := createdByRequest(state, workspace.ID, current.ID, input.Request)
+		// A launch a prepared runtime can serve takes it instead of starting
+		// one (FEN-1395).
+		spare := message.Type == "session.launch" && spareEligible(input.Harness, input.TUI, input.Model, input.Project, input.Location, input.Host, input.NativeUI)
+		var prepared map[string]any
+		if !found && spare {
+			session, prepared, found = server.claimSpare(connection, current, workspace, input.Harness, input.Request, input.Preflight)
+		}
 		if !found {
 			var err error
 			session, err = server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
@@ -659,7 +676,9 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return nil, errors.New("session owner required to use its provider account")
 		}
 		launched := map[string]any{}
-		if input.TUI != "" {
+		if prepared != nil {
+			launched["tui"] = prepared
+		} else if input.TUI != "" {
 			opened, err := server.openNative(connection, session, nativeOpenOptions{Ensure: true, Only: input.TUI, Preflight: input.Preflight})
 			if err != nil {
 				return nil, err
@@ -672,6 +691,9 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			session = current
 		}
 		launched["session"] = session
+		if spare {
+			server.prepareSpare(connection, current, workspace, input.Harness, input.Preflight)
+		}
 		return launched, nil
 	case "worker.attach":
 		return server.addWorker(connection, workspace, input.Name, input.Capabilities...)

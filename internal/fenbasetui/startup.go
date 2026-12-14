@@ -75,6 +75,24 @@ func (startup Startup) Same(other Startup) bool {
 	return slices.Equal(sorted(startup.Requests), sorted(other.Requests))
 }
 
+// Covers reports whether this startup already holds every request of the
+// other, as often as the other has it. A UI leaves out a request or two on
+// some runs; keeping the fuller startup keeps what the client predicts, and
+// so what the server prepares ahead, the same from one launch to the next.
+func (startup Startup) Covers(other Startup) bool {
+	left := map[string]int{}
+	for _, raw := range startup.Requests {
+		left[string(raw)]++
+	}
+	for _, raw := range other.Requests {
+		if left[string(raw)] == 0 {
+			return false
+		}
+		left[string(raw)]--
+	}
+	return true
+}
+
 // StartupPath is where the last observed startup is kept.
 func StartupPath(home string) string {
 	return filepath.Join(home, ".config", "fennec", "fenbase", "native-startup.json")

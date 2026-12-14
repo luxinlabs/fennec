@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -86,8 +87,10 @@ type Host struct {
 	freshThread    bool
 	nativeSocket   string
 	nativeClients  int
-	nativeTurn     bool
-	terminal       *hostTerminal
+	// spare is set while this runtime is prepared ahead and no session yet.
+	spare      atomic.Bool
+	nativeTurn bool
+	terminal   *hostTerminal
 }
 
 func (server *Server) startHost(connection *peer, session Session) (any, error) {

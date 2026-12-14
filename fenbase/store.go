@@ -484,7 +484,7 @@ func (store *Store) SnapshotWorkspaceSessions(workspaceID string) ([]Session, ma
 	defer store.mu.Unlock()
 	sessions := []Session{}
 	for _, session := range store.state.Sessions {
-		if session.Workspace == workspaceID {
+		if session.Workspace == workspaceID && !session.Spare {
 			encoded, err := json.Marshal(session)
 			if err != nil {
 				return nil, nil, err

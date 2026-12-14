@@ -46,7 +46,9 @@ func fenbaseNativeApp(name string) bool { return agent.ConfigID(name) == "codex"
 
 func (h *fenbaseControl) rememberStartup(startup fenbasetui.Startup) {
 	path := fenbasetui.StartupPath(h.home)
-	if len(startup.Requests) == 0 || startup.Same(fenbasetui.LoadStartup(path)) {
+	// The stored order is kept while it still covers what the UI asked: the
+	// server prepares the next session's startup for exactly these requests.
+	if len(startup.Requests) == 0 || fenbasetui.LoadStartup(path).Covers(startup) {
 		return
 	}
 	_ = fenbasetui.SaveStartup(path, startup)

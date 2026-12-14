@@ -69,6 +69,10 @@ func TestStartupOmitsNetworkBoundRequestsAndIdentifiers(t *testing.T) {
 	if !startup.Same(Startup{Requests: []json.RawMessage{startup.Requests[4], startup.Requests[3], startup.Requests[2], startup.Requests[1], startup.Requests[0]}}) {
 		t.Fatal("order changed what the startup is")
 	}
+	fewer := Startup{Requests: []json.RawMessage{startup.Requests[3], startup.Requests[0]}}
+	if !startup.Covers(fewer) || fewer.Covers(startup) || startup.Covers(Startup{Requests: []json.RawMessage{startup.Requests[0], startup.Requests[0]}}) {
+		t.Fatal("a startup covers exactly the requests it holds")
+	}
 }
 
 func TestReplayAnswersPredictedRequestsLocally(t *testing.T) {

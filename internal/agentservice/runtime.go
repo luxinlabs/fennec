@@ -62,7 +62,11 @@ type Session struct {
 	// CreateRequest is the caller's identifier for the request that created
 	// this session; repeating that request returns this session (FEN-1388).
 	CreateRequest string `json:"create_request,omitempty"`
-	Error         string `json:"error,omitempty"`
+	// Spare marks a runtime the server started ahead of any request, so the
+	// next launch does not wait for one to start (FEN-1395). It is no
+	// session yet: it is listed nowhere until a launch takes it.
+	Spare bool   `json:"spare,omitempty"`
+	Error string `json:"error,omitempty"`
 	// Model is this session's own model; empty uses the agent's default.
 	Model string `json:"model,omitempty"`
 	// Project is the board project the session was started in.
