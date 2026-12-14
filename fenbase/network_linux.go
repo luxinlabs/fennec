@@ -77,26 +77,52 @@ func startNetworkProxy(profile *sandboxProfile) error {
 	return nil
 }
 
+// launchNetworkProxy starts the sandbox's proxy process. Its listeners are
+// opened here and handed to it, so the agent starts without waiting for the
+// proxy process to come up (FEN-1395): a connection made before then waits
+// in the listener's queue. A proxy that fails to start leaves the agent
+// without any network, as before.
 func launchNetworkProxy(profile *sandboxProfile) error {
-	read, write, err := os.Pipe()
+	control := os.NewFile(4, "network-broker")
+	defer control.Close()
+	files := []*os.File{control}
+	defer func() {
+		for _, file := range files[1:] {
+			file.Close()
+		}
+	}()
+	hand := func(address string) (string, error) {
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			return "", err
+		}
+		defer listener.Close()
+		file, err := listener.(*net.TCPListener).File()
+		if err != nil {
+			return "", err
+		}
+		files = append(files, file)
+		return listener.Addr().String(), nil
+	}
+	address, err := hand("127.0.0.1:0")
 	if err != nil {
 		return err
 	}
-	defer read.Close()
-	defer write.Close()
-	control := os.NewFile(4, "network-broker")
-	defer control.Close()
+	routes := networkRoutes(profile.NetworkAllow)
+	forwards := []string{}
+	for forward := range routes {
+		if _, err := hand(forward); err != nil {
+			return fmt.Errorf("network forward: %w", err)
+		}
+		forwards = append(forwards, forward)
+	}
 	command := exec.Command(profile.ProxyExecutable, "_network-proxy")
-	command.ExtraFiles = []*os.File{control, write}
-	routes, _ := json.Marshal(networkRoutes(profile.NetworkAllow))
-	command.Env = []string{"GODEBUG=asyncpreemptoff=1", "FENBASE_NETWORK_ROUTES=" + string(routes)}
+	command.ExtraFiles = files
+	encodedRoutes, _ := json.Marshal(routes)
+	encodedForwards, _ := json.Marshal(forwards)
+	command.Env = []string{"GODEBUG=asyncpreemptoff=1", "FENBASE_NETWORK_ROUTES=" + string(encodedRoutes), "FENBASE_NETWORK_FORWARDS=" + string(encodedForwards)}
 	command.Stderr = os.Stderr
 	if err = command.Start(); err != nil {
-		return err
-	}
-	write.Close()
-	var address string
-	if err = json.NewDecoder(read).Decode(&address); err != nil {
 		return err
 	}
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
@@ -147,10 +173,19 @@ func NetworkProxyMain() bool {
 	if len(os.Args) != 2 || os.Args[1] != "_network-proxy" {
 		return false
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		os.Exit(126)
+	// The listeners were opened by the sandbox that started this process:
+	// the proxy's own, then one for each forwarded destination.
+	inherited := func(index int) net.Listener {
+		file := os.NewFile(uintptr(4+index), "listener")
+		listener, err := net.FileListener(file)
+		file.Close()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "network proxy:", err)
+			os.Exit(126)
+		}
+		return listener
 	}
+	listener := inherited(0)
 	var lock sync.Mutex
 	dial := func(destination string) (net.Conn, error) {
 		lock.Lock()
@@ -180,12 +215,11 @@ func NetworkProxyMain() bool {
 	}
 	var routes map[string]string
 	json.Unmarshal([]byte(os.Getenv("FENBASE_NETWORK_ROUTES")), &routes)
-	for address, destination := range routes {
-		forward, err := net.Listen("tcp", address)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "network forward:", err)
-			os.Exit(126)
-		}
+	var forwards []string
+	json.Unmarshal([]byte(os.Getenv("FENBASE_NETWORK_FORWARDS")), &forwards)
+	for index, address := range forwards {
+		destination := routes[address]
+		forward := inherited(1 + index)
 		go func(destination string) {
 			for {
 				client, err := forward.Accept()
@@ -205,9 +239,6 @@ func NetworkProxyMain() bool {
 			}
 		}(destination)
 	}
-	ready := os.NewFile(4, "ready")
-	json.NewEncoder(ready).Encode(listener.Addr().String())
-	ready.Close()
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		destination := request.URL.Host
 		if request.Method == http.MethodConnect {
