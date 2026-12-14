@@ -324,6 +324,7 @@ func (h *fenbaseControl) fetchSessions(ctx context.Context, runCtx context.Conte
 			return nil, "", fenbaseFault("fenbase_call_failed", err)
 		}
 		h.rememberListing(fenbaseRuntimeID(status), payload)
+		h.prepareFenbase(runCtx, link, fenbaseRuntimeID(status))
 	}
 	local, err := h.localFenbaseTerminals(callCtx, fenbaseRuntimeID(status))
 	if err != nil {

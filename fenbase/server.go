@@ -426,7 +426,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 	case "ping":
 		return map[string]string{"protocol": "fenbase/1"}, nil
 	case "api.methods":
-		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.launch", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
+		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.launch", "session.prepare", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
 		methods = append(methods, "session.tui.prepare", "session.tui.open", "session.tui.read", "session.tui.write", "session.tui.close", "session.tui.resize")
 		methods = append(methods, panelMethods...)
 		methods = append(methods, operationsBoardMethods...)
@@ -438,7 +438,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "prepare_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":
@@ -623,6 +623,15 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			return server.clientSessionListing(sessions), nil
 		}
 		return sessions, nil
+	case "session.prepare":
+		// FEN-1395: a client that shows this workspace's sessions says a
+		// launch may follow. The runtime is prepared ahead as after a launch,
+		// so the first launch after a server start is as fast as the next.
+		eligible := spareEligible(input.Harness, input.TUI, "", "", "", "", input.NativeUI)
+		if eligible {
+			server.prepareSpare(connection, current, workspace, input.Harness, input.Preflight)
+		}
+		return map[string]any{"preparing": eligible && !server.Config.DisableSpareRuntimes}, nil
 	case "session.create", "session.launch":
 		// FEN-1388: request_id makes creation idempotent. A caller that
 		// cannot tell whether its request arrived repeats it with the same

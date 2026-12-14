@@ -65,6 +65,8 @@ type fenbaseControl struct {
 	listingPayload       []byte
 	listingRuntime       string
 	listingLaunchedUntil time.Time
+	// preparedAt is when each runtime was last asked to prepare a session.
+	preparedAt map[string]time.Time
 }
 
 func fenbaseDisabledFault() error {

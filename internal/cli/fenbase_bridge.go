@@ -228,6 +228,40 @@ func (h *fenbaseControl) readAgentLocation(ctx context.Context, link *fenbaselin
 	return location, nil
 }
 
+// fenbasePrepareEvery is how often a server is asked to keep a session
+// prepared. The server keeps one by itself after every launch; asking covers
+// a server that restarted or whose prepared session aged out.
+const fenbasePrepareEvery = 10 * time.Minute
+
+// prepareFenbase asks the server to prepare the next Codex session while the
+// user looks at this server's sessions, so the first launch is as fast as
+// the following ones (FEN-1395). It never waits and its failure is silent:
+// a launch without a prepared session only takes longer.
+func (h *fenbaseControl) prepareFenbase(runCtx context.Context, link *fenbaselink.Link, runtimeID string) {
+	const harness = "codex"
+	h.mu.Lock()
+	if last, asked := h.preparedAt[runtimeID]; asked && time.Since(last) < fenbasePrepareEvery {
+		h.mu.Unlock()
+		return
+	}
+	if h.preparedAt == nil {
+		h.preparedAt = map[string]time.Time{}
+	}
+	h.preparedAt[runtimeID] = time.Now()
+	h.mu.Unlock()
+	go func() {
+		ctx, cancel := h.operationContext(context.Background(), runCtx, 20*time.Second)
+		defer cancel()
+		// Only for an agent the server hosts: one that runs on this Mac
+		// never uses the server's runtime.
+		if location, err := h.readAgentLocation(ctx, link, runtimeID, harness); err != nil || location == "local" {
+			return
+		}
+		startup := fenbasetui.LoadStartup(fenbasetui.StartupPath(h.home))
+		_ = link.Call(ctx, "session.prepare", "", map[string]any{"harness": harness, "native_ui": true, "tui": "app-server", "preflight": startup.Preflight()}, nil)
+	}()
+}
+
 const fenbaseLaunchedListingFor = 1500 * time.Millisecond
 
 // rememberListing keeps the server's last session listing, so a session this
