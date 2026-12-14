@@ -2,8 +2,10 @@ package fenbase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fennec/internal/agent"
+	"fennec/internal/cloudops"
 	cloudruntime "fennec/internal/runtime"
 	"fennec/internal/sessionid"
 	"fennec/internal/terminalstream"
@@ -130,7 +132,9 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 			return ""
 		}
 		found := address()
+		var stages map[string]float64
 		if found == "" {
+			began := time.Now()
 			session, exists := server.Store.Snapshot().Sessions[id]
 			if !exists || session.Workspace != connection.workspace {
 				return cloudruntime.LocalTerminal{}, nil, cloudruntime.SessionReferenceError{Code: "session_unavailable", Message: "This session is no longer available."}
@@ -144,32 +148,100 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 			if found = address(); found == "" {
 				return cloudruntime.LocalTerminal{}, nil, errors.New("this session has no terminal")
 			}
+			// Where the start went, for whoever measures a launch.
+			stages = map[string]float64{"start": float64(time.Since(began).Microseconds()) / 1000}
+			server.mu.Lock()
+			if host := server.hosts[id]; host != nil {
+				for stage, value := range host.startStages {
+					stages[stage] = value
+				}
+			}
+			server.mu.Unlock()
 		}
 		session := server.Store.Snapshot().Sessions[id]
 		command, err := terminalAttachCommand(found, id)
-		return cloudruntime.LocalTerminal{ID: id, Agent: session.Harness, Address: found, State: "live"}, command, err
+		return cloudruntime.LocalTerminal{ID: id, Agent: session.Harness, Address: found, State: "live", Timings: stages}, command, err
 	}
 	start := func(_ context.Context, launch cloudruntime.LocalLaunch) (cloudruntime.LocalTerminal, *exec.Cmd, error) {
 		if err := launch.Validate(); err != nil {
 			return cloudruntime.LocalTerminal{}, nil, err
 		}
+		began := time.Now()
 		created, err := call("session.create", "", map[string]any{"harness": launch.Agent, "native_ui": true, "terminal_ui": true, "request_id": launch.ID, "wanted_id": launch.ID})
 		if err != nil {
 			return cloudruntime.LocalTerminal{}, nil, err
 		}
+		createdIn := float64(time.Since(began).Microseconds()) / 1000
 		session, ok := created.(Session)
 		if !ok || session.ID != launch.ID {
 			return cloudruntime.LocalTerminal{}, nil, errors.New("session identity belongs to another launch")
 		}
 		terminal, command, err := running(session.ID)
+		if terminal.Timings != nil {
+			terminal.Timings["create"] = createdIn
+		}
 		if err == nil && launch.Prompt != "" {
 			_, err = call("session.send", session.ID, map[string]string{"text": launch.Prompt, "operation_id": launch.ID})
 		}
 		return terminal, command, err
 	}
-	attach := func(_ context.Context, reference cloudruntime.LocalTerminal) (cloudruntime.LocalTerminal, *exec.Cmd, error) {
+	// A launch operation creates and starts a session without a viewer, as
+	// the launch operation of a Fennec cloud computer does. The viewer's
+	// attach frame is usually on its way already (FEN-1395): it waits for
+	// the launch on this connection instead of finding no session.
+	var launchMu sync.Mutex
+	launching := map[string]chan struct{}{}
+	launchFailed := map[string]error{}
+	operate := func(ctx context.Context, operation cloudops.Operation) (json.RawMessage, error) {
+		if operation.Kind != "launch" || operation.Launch == nil {
+			return nil, errors.New("this server does not run that operation")
+		}
+		id := operation.Launch.ID
+		done := make(chan struct{})
+		launchMu.Lock()
+		launching[id] = done
+		launchMu.Unlock()
+		terminal, _, err := start(ctx, *operation.Launch)
+		launchMu.Lock()
+		delete(launching, id)
+		if err != nil {
+			launchFailed[id] = err
+		}
+		launchMu.Unlock()
+		close(done)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(terminal)
+	}
+	attach := func(ctx context.Context, reference cloudruntime.LocalTerminal) (cloudruntime.LocalTerminal, *exec.Cmd, error) {
 		if !sessionid.Valid(reference.ID) {
 			return cloudruntime.LocalTerminal{}, nil, errors.New("invalid terminal identity")
+		}
+		if reference.Labels[terminalLaunchLabel] != "" {
+			// The launch was sent first on this ordered stream; allow for
+			// its handler not having begun.
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				launchMu.Lock()
+				wait, failed := launching[reference.ID], launchFailed[reference.ID]
+				launchMu.Unlock()
+				if failed != nil {
+					return cloudruntime.LocalTerminal{}, nil, failed
+				}
+				if wait != nil {
+					select {
+					case <-wait:
+					case <-ctx.Done():
+						return cloudruntime.LocalTerminal{}, nil, ctx.Err()
+					}
+					continue
+				}
+				if _, exists := server.Store.Snapshot().Sessions[reference.ID]; exists || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
 		}
 		return running(reference.ID)
 	}
@@ -183,8 +255,15 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 		reference.State = "finished"
 		return reference, nil
 	}
-	terminalstream.ServeWithOperations(ctx, stream, stream, start, attach, stop, nil)
+	terminalstream.ServeWithOperations(ctx, stream, stream, start, attach, stop, operate)
 }
+
+// terminalLaunchLabel marks an attach to a session whose launch operation the
+// same client sent just before it.
+const terminalLaunchLabel = "fenbase.launch"
+
+// terminalLaunchCapability says the stream server runs launch operations.
+const terminalLaunchCapability = "terminal_launch_v1"
 
 // prepareTerminalUI makes a session one whose agent runs its own terminal UI.
 // A session started without one (a headless run, or Codex behind its

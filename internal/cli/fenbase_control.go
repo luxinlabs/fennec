@@ -68,6 +68,8 @@ type fenbaseControl struct {
 	streamClient *fenbase.Client
 	stream       *terminalstream.Transport
 	streamServed *bool
+	// streamLaunches is whether it also runs launch operations.
+	streamLaunches bool
 	// offeredLaunches are the new sessions sessions.start has named whose
 	// viewers have not connected yet, by session.
 	offeredLaunches map[string]fenbaseOfferedLaunch

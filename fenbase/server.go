@@ -76,10 +76,12 @@ func (connection *peer) send(message Message) error {
 }
 
 type Server struct {
-	Store            *Store
-	Config           Config
-	mu               sync.Mutex
-	hosts            map[string]*Host
+	Store  *Store
+	Config Config
+	mu     sync.Mutex
+	hosts  map[string]*Host
+	// starting times the host start in progress; mu guards it.
+	starting         *startClock
 	workers          map[string]*executionWorker
 	pending          map[string]chan ToolResult
 	locks            sync.Map
@@ -435,7 +437,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"launch_v1", "terminal_stream_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"launch_v1", "terminal_stream_v1", terminalLaunchCapability, "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":

@@ -140,6 +140,7 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 	if session.Harness != "claude" {
 		sandbox.Environment = append(sandbox.Environment, agentcmd.NoUpdateEnvironment(session.Harness)...)
 	}
+	server.starting.mark("start_agent_home")
 	// Reconcile an uncertain earlier launch before issuing another mutation.
 	listing, err := server.terminalCore.call(context.Background(), "terminal.list", map[string]any{"all": true})
 	if err != nil {
@@ -159,6 +160,7 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 			return nil, errors.New("a terminal from a previous launch is still alive; reconcile its runtime before starting another")
 		}
 	}
+	server.starting.mark("start_core_list")
 	path := filepath.Join(server.Store.SessionPath(session.Workspace, session.ID), "terminal-launch.json")
 	if err := os.WriteFile(path, payload(sandbox), 0600); err != nil {
 		stopAgent()
@@ -175,6 +177,7 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 		stopAgent()
 		return nil, err
 	}
+	server.starting.mark("start_record_runtime")
 	raw, err := server.terminalCore.call(context.Background(), "terminal.run", map[string]any{"argv": []string{executable, "_terminal", path}, "cwd": sandbox.Directory, "env": map[string]string{"TERM": "xterm-256color"}, "labels": map[string]string{"fennec.session": session.ID, "fennec.agent": session.Harness, "fennec.workspace": session.Workspace, "fenbase.owner": session.Owner}, "size": map[string]int{"cols": 120, "rows": 40}})
 	if err != nil {
 		stopAgent()
@@ -188,6 +191,10 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 	host := &Host{server: server, session: session, protocol: harnessProtocol(session.Harness), done: make(chan struct{}), token: token, mcpURL: mcpURL, generation: randomToken(), key: provenance.Key, profile: config, lastActive: time.Now().UTC(), started: time.Now().UTC(), secrets: append([]string{token}, prepared.Secrets...)}
 	terminal := &hostTerminal{host: host, core: &server.terminalCore, address: started.Address, home: home, agentHome: agentHome, directory: sandbox.Directory}
 	host.terminal = terminal
+	server.starting.mark("start_core_run")
+	if server.starting != nil {
+		host.startStages = server.starting.stages
+	}
 	server.hosts[session.ID] = host
 	server.tokens[token] = session.ID
 	host.markReady(session.NativeID)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fennec/internal/agent"
 	"fennec/internal/agentservice"
+	"fennec/internal/cloudops"
 	"fennec/internal/control"
 	"fennec/internal/fenbaselink"
 	"fennec/internal/launcher"
@@ -27,6 +28,14 @@ import (
 // fenbaseStreamCapability is how a server says it serves the terminal stream.
 const fenbaseStreamCapability = "terminal_stream_v1"
 
+// fenbaseLaunchCapability is how it says a launch operation starts a session
+// before its viewer connects, and fenbaseLaunchLabel marks that viewer's
+// attach.
+const (
+	fenbaseLaunchCapability = "terminal_launch_v1"
+	fenbaseLaunchLabel      = "fenbase.launch"
+)
+
 // fenbasePlanRequest is what a terminal command asks the daemon: a new
 // session of Agent, or a view of Session.
 type fenbasePlanRequest struct {
@@ -46,7 +55,7 @@ func (h *fenbaseControl) terminalTransport(ctx context.Context, link *fenbaselin
 	}
 	h.mu.Lock()
 	if h.streamClient != client {
-		h.streamClient, h.stream, h.streamServed = client, nil, nil
+		h.streamClient, h.stream, h.streamServed, h.streamLaunches = client, nil, nil, false
 	}
 	served, transport := h.streamServed, h.stream
 	h.mu.Unlock()
@@ -62,6 +71,7 @@ func (h *fenbaseControl) terminalTransport(ctx context.Context, link *fenbaselin
 		h.mu.Lock()
 		if h.streamClient == client {
 			h.streamServed = served
+			h.streamLaunches = slices.Contains(described.Capabilities, fenbaseLaunchCapability)
 		}
 		h.mu.Unlock()
 	}
@@ -78,6 +88,13 @@ func (h *fenbaseControl) terminalTransport(ctx context.Context, link *fenbaselin
 		if h.streamClient == client && h.stream == nil {
 			input, output := client.TerminalStream()
 			h.stream = terminalstream.StartPipes(input, output)
+			// A stream that ended cannot be reopened on its connection, and
+			// what the server still sends for it would hold up every other
+			// answer: a new connection replaces both.
+			go func(stream *terminalstream.Transport) {
+				<-stream.Done()
+				client.Close()
+			}(h.stream)
 		}
 		transport = h.stream
 		h.mu.Unlock()
@@ -177,10 +194,18 @@ func (h *fenbaseControl) terminalPlan(ctx context.Context, raw json.RawMessage) 
 		return nil, err
 	}
 	session = normalizeFenbaseSessionID(session)
-	if plan, offered := h.takeOfferedLaunch(runtimeID, session); offered {
-		return plan, nil
+	var labels map[string]string
+	name, listed := "", false
+	if pending, offered := h.takeOfferedLaunch(runtimeID, session); offered {
+		if !pending.launched {
+			return pending.plan, nil
+		}
+		// Its launch is on the way to the server ahead of this attach.
+		name, listed, labels = pending.agent, true, map[string]string{fenbaseLaunchLabel: "sent"}
 	}
-	name, listed := h.listedSessionAgent(runtimeID, session)
+	if !listed {
+		name, listed = h.listedSessionAgent(runtimeID, session)
+	}
 	if !listed {
 		if name, err = h.fenbaseSessionAgent(callCtx, link, session); err != nil {
 			return nil, err
@@ -192,7 +217,7 @@ func (h *fenbaseControl) terminalPlan(ctx context.Context, raw json.RawMessage) 
 	}
 	// The server finds the terminal by the session; a Fenbase listing has no
 	// terminal address to give.
-	opening := terminalstream.Frame{Type: "attach", ID: stream, Terminal: &cloudruntime.LocalTerminal{ID: session, Address: "tfenbase"}}
+	opening := terminalstream.Frame{Type: "attach", ID: stream, Terminal: &cloudruntime.LocalTerminal{ID: session, Address: "tfenbase", Labels: labels}}
 	path, err := offerTerminalFrame(runCtx, transport, directory, opening)
 	if err != nil {
 		return nil, &control.Fault{Code: "attach_failed", Message: err.Error()}
@@ -208,6 +233,9 @@ type fenbaseOfferedLaunch struct {
 	plan    launcher.LaunchPlan
 	runtime string
 	until   time.Time
+	// launched: the server was already asked to start it; agent is its agent.
+	launched bool
+	agent    string
 }
 
 // offerLaunch offers a new session of an agent as a terminal stream and
@@ -217,6 +245,7 @@ func (h *fenbaseControl) offerLaunch(runCtx context.Context, link *fenbaselink.L
 	h.mu.Lock()
 	transport := h.stream
 	ready := h.streamServed != nil && *h.streamServed && transport != nil && h.streamClient != nil
+	launches := h.streamLaunches
 	h.mu.Unlock()
 	if !ready || !transport.IsReady() || !transport.Alive() {
 		return "", false
@@ -226,9 +255,27 @@ func (h *fenbaseControl) offerLaunch(runCtx context.Context, link *fenbaselink.L
 		return "", false
 	}
 	launch := cloudruntime.LocalLaunch{ID: id, Agent: agent.ConfigID(name)}
-	path, err := offerTerminal(runCtx, transport, filepath.Join(h.home, ".config/fennec/ipc"), launch)
-	if err != nil {
-		return "", false
+	pending := fenbaseOfferedLaunch{runtime: runtimeID, agent: launch.Agent}
+	if launches {
+		// The server starts creating the session now, while the window
+		// starts the command that views it: the same launch operation a
+		// session on a Fennec cloud computer starts with.
+		if launch.Validate() != nil {
+			return "", false
+		}
+		pending.launched = true
+		go func() {
+			ctx, cancel := h.operationContext(context.Background(), runCtx, 60*time.Second)
+			defer cancel()
+			transport.Operate(ctx, cloudops.Operation{Kind: "launch", Launch: &launch})
+			h.notifyChanged()
+		}()
+	} else {
+		path, err := offerTerminal(runCtx, transport, filepath.Join(h.home, ".config/fennec/ipc"), launch)
+		if err != nil {
+			return "", false
+		}
+		pending.plan = launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent, NoReceipt: true}
 	}
 	now := time.Now()
 	h.mu.Lock()
@@ -240,7 +287,8 @@ func (h *fenbaseControl) offerLaunch(runCtx context.Context, link *fenbaselink.L
 			delete(h.offeredLaunches, key)
 		}
 	}
-	h.offeredLaunches[id] = fenbaseOfferedLaunch{plan: launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent, NoReceipt: true}, runtime: runtimeID, until: now.Add(fenbaseOfferedLaunchFor)}
+	pending.until = now.Add(fenbaseOfferedLaunchFor)
+	h.offeredLaunches[id] = pending
 	h.mu.Unlock()
 	h.recordSessionOwner(id, runtimeID)
 	h.listLaunched(runtimeID, agentservice.Session{ID: id, Harness: name, State: "running", Created: now, NativeUI: true, TerminalUI: true})
@@ -261,15 +309,15 @@ func (h *fenbaseControl) offerLaunch(runCtx context.Context, link *fenbaselink.L
 
 // takeOfferedLaunch is the stream offered for a session that sessions.start
 // has just named, once.
-func (h *fenbaseControl) takeOfferedLaunch(runtimeID, session string) (launcher.LaunchPlan, bool) {
+func (h *fenbaseControl) takeOfferedLaunch(runtimeID, session string) (fenbaseOfferedLaunch, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	pending, found := h.offeredLaunches[session]
 	if !found || pending.runtime != runtimeID {
-		return launcher.LaunchPlan{}, false
+		return fenbaseOfferedLaunch{}, false
 	}
 	delete(h.offeredLaunches, session)
-	return pending.plan, time.Now().Before(pending.until)
+	return pending, time.Now().Before(pending.until)
 }
 
 // listedSessionAgent names a server session's agent from the last listing.

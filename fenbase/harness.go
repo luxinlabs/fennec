@@ -87,9 +87,32 @@ type Host struct {
 	nativeSocket   string
 	nativeTurn     bool
 	terminal       *hostTerminal
+	// startStages is how long each step of starting this host took, in
+	// milliseconds, reported with the terminal's receipt (FEN-1395).
+	startStages map[string]float64
+}
+
+// startClock times the steps of one host start. A nil clock records nothing.
+type startClock struct {
+	at     time.Time
+	stages map[string]float64
+}
+
+func newStartClock() *startClock {
+	return &startClock{at: time.Now(), stages: map[string]float64{}}
+}
+
+func (clock *startClock) mark(stage string) {
+	if clock == nil {
+		return
+	}
+	now := time.Now()
+	clock.stages[stage] += float64(now.Sub(clock.at).Microseconds()) / 1000
+	clock.at = now
 }
 
 func (server *Server) startHost(connection *peer, session Session) (any, error) {
+	clock := newStartClock()
 	service, err := server.service(session.Owner, session.Workspace)
 	if err != nil {
 		return nil, err
@@ -107,8 +130,12 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if session.State == "archived" {
 		return nil, errors.New("unarchive session before starting")
 	}
+	clock.mark("start_service_load")
 	server.mu.Lock()
 	defer server.mu.Unlock()
+	clock.mark("start_server_lock")
+	server.starting = clock
+	defer func() { server.starting = nil }()
 	if server.closing {
 		return nil, errors.New("server is shutting down")
 	}
@@ -123,10 +150,12 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if !exists || !canAccess(owner, state.Workspaces[session.Workspace]) {
 		return nil, errors.New("session owner's workspace access revoked")
 	}
+	clock.mark("start_store_attach")
 	config, err := server.launchProfile(service.Scope.Home, session.Harness)
 	if err != nil {
 		return nil, err
 	}
+	clock.mark("start_launch_profile")
 	if !config.RemoteToolsOnly {
 		return nil, errors.New("harness native tools must be disabled or explicitly routed remotely; profile is not certified")
 	}
@@ -191,9 +220,11 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	}
 	prepareContext, cancelPrepare := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelPrepare()
+	clock.mark("start_active_profile")
 	if profile, err = server.currentGatewayProfile(prepareContext, service, profile); err != nil {
 		return nil, err
 	}
+	clock.mark("start_gateway_profile")
 	// A session's own model wins over the agent's default for this run only.
 	var prepared agentservice.Prepared
 	sessionRoute := session.Model != "" && gatewayModel(session.Harness, session.Model)
@@ -242,6 +273,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 			}
 		}
 	}
+	clock.mark("start_credentials")
 	// Claude is installed and upgraded by the server operator. Apply the policy
 	// after provider preparation for both protocol hosts and native terminals.
 	if agent.ConfigID(session.Harness) == "claude" {
@@ -251,6 +283,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	clock.mark("start_tools")
 	endpoint, err := url.Parse(mcpURL)
 	if err != nil {
 		return nil, err
@@ -292,10 +325,12 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	clock.mark("start_ssh_agent")
 	if err = server.writeSSHConfig(context.Background(), session); err != nil {
 		stopAgent()
 		return nil, err
 	}
+	clock.mark("start_ssh_config")
 	sandbox := sandboxProfile{Command: command, Directory: work, ReadOnly: readOnly, Writable: []string{home, work}, Environment: environment, NetworkAllow: network, Sidecar: sidecar, SidecarReady: "127.0.0.1:29999"}
 	centralShell(&sandbox, home, agentSocket)
 	if interactive {
