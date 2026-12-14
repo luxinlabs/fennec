@@ -186,7 +186,7 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 		return nil, err
 	}
 	server.starting.mark("start_record_runtime")
-	raw, err := server.terminalCore.call(context.Background(), "terminal.run", map[string]any{"argv": []string{executable, "_terminal", path}, "cwd": sandbox.Directory, "env": map[string]string{"TERM": "xterm-256color"}, "labels": map[string]string{"fennec.session": session.ID, "fennec.agent": session.Harness, "fennec.workspace": session.Workspace, "fenbase.owner": session.Owner}, "size": map[string]int{"cols": 120, "rows": 40}})
+	raw, err := server.terminalCore.call(context.Background(), "terminal.run", map[string]any{"argv": []string{executable, "_terminal", path}, "cwd": sandbox.Directory, "env": map[string]string{"TERM": "xterm-256color", "GOGC": "off"}, "labels": map[string]string{"fennec.session": session.ID, "fennec.agent": session.Harness, "fennec.workspace": session.Workspace, "fenbase.owner": session.Owner}, "size": map[string]int{"cols": 120, "rows": 40}})
 	if err != nil {
 		stopAgent()
 		return nil, err

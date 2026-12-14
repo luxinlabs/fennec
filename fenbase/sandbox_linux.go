@@ -332,7 +332,7 @@ func sandboxCommand(profile sandboxProfile) (*exec.Cmd, func(), error) {
 	networkChild := os.NewFile(uintptr(networkPair[1]), "network-control")
 	command := exec.Command(executable, "_sandbox")
 	command.ExtraFiles = []*os.File{reader, networkChild}
-	command.Env = []string{"GODEBUG=asyncpreemptoff=1"}
+	command.Env = []string{"GODEBUG=asyncpreemptoff=1", startCollected}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL, Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET, UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}, GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}, GidMappingsEnableSetgroups: false}
 	cleanup := func() {
 		reader.Close()
@@ -355,7 +355,7 @@ func launchSidecar(profile sandboxProfile) error {
 	defer writer.Close()
 	command := exec.Command(profile.ProxyExecutable, "_sidecar")
 	command.ExtraFiles = []*os.File{reader}
-	command.Env = []string{"GODEBUG=asyncpreemptoff=1"}
+	command.Env = []string{"GODEBUG=asyncpreemptoff=1", startCollected}
 	command.Stderr = os.Stderr
 	profile.Command = profile.Sidecar
 	profile.Sidecar = nil

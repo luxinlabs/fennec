@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -128,12 +129,26 @@ func (core *terminalCore) call(ctx context.Context, method string, params any) (
 	}
 }
 
+// startCollected marks a helper process to start with the garbage collector
+// off (FEN-1395): the program's package initialization allocates enough to
+// run two collections, 7 to 9 ms of every start in a session's launch chain.
+// A helper that keeps running turns it back on with resumeCollection.
+const startCollected = "GOGC=off"
+
+func resumeCollection() {
+	if os.Getenv("GOGC") == "off" {
+		os.Unsetenv("GOGC")
+		debug.SetGCPercent(100)
+	}
+}
+
 // TerminalMain is hc's persistent child. It launches exactly the prepared
 // sandbox; neither hc nor its attachment gets an unconfined agent command.
 func TerminalMain() bool {
 	if len(os.Args) != 3 || os.Args[1] != "_terminal" {
 		return false
 	}
+	resumeCollection()
 	data, err := os.ReadFile(os.Args[2])
 	if err == nil {
 		err = os.Remove(os.Args[2])

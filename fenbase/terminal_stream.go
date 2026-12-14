@@ -336,7 +336,7 @@ func terminalAttachCommand(address, id string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	command := exec.Command(executable, "_attach", address, id)
-	command.Env = append(os.Environ(), "FENNEC_STREAM_MANAGED=1")
+	command.Env = append(os.Environ(), "FENNEC_STREAM_MANAGED=1", startCollected)
 	return command, nil
 }
 
@@ -345,6 +345,7 @@ func AttachMain() bool {
 	if len(os.Args) != 4 || os.Args[1] != "_attach" {
 		return false
 	}
+	resumeCollection()
 	home, _, err := terminalCoreHome()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fenbase:", err)
