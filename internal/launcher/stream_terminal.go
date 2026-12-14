@@ -353,7 +353,9 @@ func executeStream(plan LaunchPlan, intent LaunchIntent, home string, ready func
 				owner.receipt = receipt
 			}
 			var saveErr error
-			if plan.Resume {
+			if plan.NoReceipt {
+				// Viewed again through its own service, not by this receipt.
+			} else if plan.Resume {
 				saveErr = SaveReceipt(filepath.Join(home, ".config/fennec/launches"), receipt)
 			} else {
 				saveErr = savePlanReceipt(home, plan, intent, receipt)

@@ -170,7 +170,7 @@ func (h *fenbaseControl) terminalPlan(ctx context.Context, raw json.RawMessage) 
 				}
 			}
 		}()
-		return launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent}, nil
+		return launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent, NoReceipt: true}, nil
 	}
 	session, err := canonicalFenbaseSessionID(request.Session)
 	if err != nil {
@@ -197,7 +197,7 @@ func (h *fenbaseControl) terminalPlan(ctx context.Context, raw json.RawMessage) 
 	if err != nil {
 		return nil, &control.Fault{Code: "attach_failed", Message: err.Error()}
 	}
-	return launcher.LaunchPlan{StreamID: stream, StreamPath: path, SessionID: session, Agent: name, Resume: true}, nil
+	return launcher.LaunchPlan{StreamID: stream, StreamPath: path, SessionID: session, Agent: name, Resume: true, NoReceipt: true}, nil
 }
 
 // fenbaseOfferedLaunchFor is how long an offered launch waits for its viewer;
@@ -240,7 +240,7 @@ func (h *fenbaseControl) offerLaunch(runCtx context.Context, link *fenbaselink.L
 			delete(h.offeredLaunches, key)
 		}
 	}
-	h.offeredLaunches[id] = fenbaseOfferedLaunch{plan: launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent}, runtime: runtimeID, until: now.Add(fenbaseOfferedLaunchFor)}
+	h.offeredLaunches[id] = fenbaseOfferedLaunch{plan: launcher.LaunchPlan{StreamID: id, StreamPath: path, SessionID: id, Agent: launch.Agent, NoReceipt: true}, runtime: runtimeID, until: now.Add(fenbaseOfferedLaunchFor)}
 	h.mu.Unlock()
 	h.recordSessionOwner(id, runtimeID)
 	h.listLaunched(runtimeID, agentservice.Session{ID: id, Harness: name, State: "running", Created: now, NativeUI: true, TerminalUI: true})

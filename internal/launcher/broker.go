@@ -57,6 +57,10 @@ type LaunchPlan struct {
 	Agent       string                    `json:"agent"`
 	Device      string                    `json:"device"`
 	Script      string                    `json:"script"`
+	// NoReceipt marks a stream on a runtime that is not a Fennec cloud
+	// computer (a Fenbase server, FEN-1395): no launch receipt or journal is
+	// kept for it, since those describe an SSH attach to RuntimeID.
+	NoReceipt bool `json:"no_receipt,omitempty"`
 }
 
 func (r LaunchIntent) Validate() error {
