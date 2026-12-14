@@ -59,6 +59,9 @@ type Session struct {
 	ForkTurn     string     `json:"fork_turn,omitempty"`
 	NativeID     string     `json:"native_id,omitempty"`
 	NativeUI     bool       `json:"native_ui,omitempty"`
+	// TerminalUI: the agent's own terminal UI runs on the server and is
+	// viewed through Fennec's terminal stream, for every agent (FEN-1395).
+	TerminalUI bool `json:"terminal_ui,omitempty"`
 	// CreateRequest is the caller's identifier for the request that created
 	// this session; repeating that request returns this session (FEN-1388).
 	CreateRequest string `json:"create_request,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fennec/fenbase"
 	"fennec/internal/account"
 	"fennec/internal/control"
 	"fennec/internal/controlplane"
@@ -11,6 +12,7 @@ import (
 	"fennec/internal/fenbasetui"
 	"fennec/internal/magpieweb"
 	"fennec/internal/runta"
+	"fennec/internal/terminalstream"
 	"net/url"
 	"strings"
 	"sync"
@@ -65,6 +67,11 @@ type fenbaseControl struct {
 	listingPayload       []byte
 	listingRuntime       string
 	listingLaunchedUntil time.Time
+	// stream is Fennec's terminal transport on the connection streamClient;
+	// streamServed is whether that server serves it, once asked.
+	streamClient *fenbase.Client
+	stream       *terminalstream.Transport
+	streamServed *bool
 }
 
 func fenbaseDisabledFault() error {
@@ -102,6 +109,7 @@ func installFenbase(ctx context.Context, services *daemonServices, controller *c
 	controller.Additional["fenbase.reload"] = h.reloadHandler
 	controller.Additional["fenbase.call"] = h.call
 	controller.Additional["fenbase.tui.bridge"] = h.tuiBridge
+	controller.Additional["fenbase.terminal.plan"] = h.terminalPlan
 	controller.Additional["fenbase.hosted.create"] = h.hostedCreate
 	if h.isEnabled() {
 		h.syncEnabled()

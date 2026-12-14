@@ -30,6 +30,28 @@ type Client struct {
 	eventBytes atomic.Int64
 	done       chan struct{}
 	next       atomic.Uint64
+	// terminals is the connection's terminal stream, once asked for.
+	terminals *linkStream
+}
+
+// TerminalStream is the byte stream of Fennec's terminal protocol on this
+// connection: what is written reaches the server's stream server, what it
+// answers is read. It is one stream per connection and ends with it.
+func (client *Client) TerminalStream() (io.WriteCloser, io.ReadCloser) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.terminals == nil {
+		client.terminals = newLinkStream(client.conn, &client.write)
+		stream := client.terminals
+		go func() {
+			<-client.done
+			stream.Close()
+		}()
+		// The server starts its stream server, which speaks first, with the
+		// first message of the stream; an empty one asks for it.
+		go stream.Write(nil)
+	}
+	return client.terminals, client.terminals
 }
 
 var ErrAuthentication = errors.New("authentication failed")
@@ -144,10 +166,23 @@ func (client *Client) read() {
 	defer close(client.done)
 	defer client.conn.Close()
 	for {
-		var raw json.RawMessage
-		if readLinkJSON(client.conn, &raw) != nil {
+		binary, data, err := readLinkMessage(client.conn)
+		if err != nil {
 			return
 		}
+		if binary {
+			client.mu.Lock()
+			stream := client.terminals
+			client.mu.Unlock()
+			if stream == nil {
+				continue
+			}
+			if _, err := stream.feed.Write(data); err != nil {
+				return
+			}
+			continue
+		}
+		raw := json.RawMessage(data)
 		var header struct {
 			Version int `json:"v"`
 		}

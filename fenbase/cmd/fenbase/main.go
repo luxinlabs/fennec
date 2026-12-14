@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	if fenbase.NetworkProxyMain() || fenbase.SandboxMain() || fenbase.OpenCodeBridgeMain() || fenbase.MachineCLIMain() || fenbase.LoginMain() || fenbase.TerminalMain() {
+	if fenbase.NetworkProxyMain() || fenbase.SandboxMain() || fenbase.OpenCodeBridgeMain() || fenbase.MachineCLIMain() || fenbase.LoginMain() || fenbase.TerminalMain() || fenbase.AttachMain() {
 		return
 	}
 	if err := run(); err != nil {

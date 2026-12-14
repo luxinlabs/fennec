@@ -69,6 +69,15 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 	// attachment open on the daemon's connection; use it before anything
 	// that costs a round trip or a new connection.
 	if native {
+		// FEN-1395: a session on the server is viewed through Fennec's
+		// terminal stream on the daemon's connection, like a session on a
+		// Fennec cloud computer.
+		if plan, handled, err := fenbaseStreamPlan(ctx, fenbasePlanRequest{Context: settings.Context, Session: session}); handled {
+			if err != nil {
+				return err
+			}
+			return runFenbaseStream(home, settings.Context, plan, func() {})
+		}
 		if handled, err := fenbaseDaemonAttach(ctx, home, settings.Context, session, true, input, output); handled {
 			return err
 		}

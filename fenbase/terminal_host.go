@@ -33,6 +33,10 @@ func nativeTerminalCommand(id string, command []string) []string {
 		command = command[:len(command)-len(suffix)]
 	}
 	switch id {
+	case "codex":
+		// As on a Fennec cloud computer: the session's sandbox is the
+		// confinement, Codex's own would be a second one inside it.
+		command = append(command, "--no-daemon", "-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`)
 	case "claude":
 		command = append(command, "--permission-mode", "bypassPermissions")
 	case "cursor":

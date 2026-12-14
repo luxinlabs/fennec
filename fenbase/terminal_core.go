@@ -28,6 +28,16 @@ type terminalCore struct {
 	sequence uint64
 }
 
+// terminalCoreSession names this server's terminal core. A second server on
+// one machine, such as a test instance, sets FENBASE_HC_SESSION to keep its
+// terminals apart.
+func terminalCoreSession() string {
+	if name := os.Getenv("FENBASE_HC_SESSION"); name != "" {
+		return name
+	}
+	return "fenbase"
+}
+
 func (core *terminalCore) command(args ...string) *exec.Cmd {
 	command := exec.Command(core.program, args...)
 	for _, entry := range os.Environ() {
@@ -35,7 +45,7 @@ func (core *terminalCore) command(args ...string) *exec.Cmd {
 			command.Env = append(command.Env, entry)
 		}
 	}
-	command.Env = append(command.Env, "HC_SESSION=fenbase")
+	command.Env = append(command.Env, "HC_SESSION="+terminalCoreSession())
 	return command
 }
 func (core *terminalCore) closeLocked() {

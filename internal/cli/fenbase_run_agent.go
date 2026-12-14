@@ -46,6 +46,21 @@ func runAgentFenbase(home, name, agent, directory string, arguments []string, in
 		loading.Fail()
 		return err
 	}
+	// FEN-1395: on a server that serves Fennec's terminal stream the session
+	// is started and shown with one frame, as on a Fennec cloud computer.
+	if plan, handled, err := fenbaseStreamPlan(ctx, fenbasePlanRequest{Context: name, Agent: agent, Directory: directory, Arguments: arguments}); handled {
+		if err != nil {
+			loading.Fail()
+			return fmt.Errorf("start %s on Fenbase context %s: %w", agent, name, err)
+		}
+		prompt := len(arguments) == 1 && !strings.HasPrefix(arguments[0], "-")
+		if len(arguments) > 0 && !prompt {
+			loading.Clear()
+			fmt.Fprintln(os.Stderr, "This session runs on the Fenbase server with its agent defaults; the command's options were not passed.")
+		}
+		cancel()
+		return runFenbaseStream(home, name, plan, loading.Clear)
+	}
 	var started struct {
 		SessionID string `json:"session_id"`
 		Location  string `json:"location"`

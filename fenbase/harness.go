@@ -155,7 +155,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 		}
 	}
 	command := append([]string{}, config.Command...)
-	interactive := session.NativeUI && agent.ConfigID(session.Harness) != "codex"
+	interactive := session.NativeUI && (session.TerminalUI || agent.ConfigID(session.Harness) != "codex")
 	if interactive {
 		command = nativeTerminalCommand(session.Harness, command)
 	}

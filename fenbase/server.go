@@ -9,6 +9,7 @@ import (
 	"fennec/internal/control"
 	"fennec/internal/magpieweb"
 	runtimeinfo "fennec/internal/runtime"
+	"fennec/internal/sessionid"
 	"fennec/internal/tailnet"
 	"fmt"
 	"net/http"
@@ -64,6 +65,8 @@ type peer struct {
 	attachMu        sync.Mutex
 	controlProtocol bool
 	native          map[string]*nativeAttachment
+	// terminals is this connection's terminal stream, once it sent one.
+	terminals *linkStream
 }
 
 func (connection *peer) send(message Message) error {
@@ -285,10 +288,17 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 	go func() { defer close(streamDone); server.streamEvents(connection) }()
 	slots := make(chan struct{}, 32)
 	for {
-		var raw json.RawMessage
-		if readLinkJSON(conn, &raw) != nil {
+		binary, data, err := readLinkMessage(conn)
+		if err != nil {
 			return
 		}
+		if binary {
+			if server.terminalInput(connection, data) != nil {
+				return
+			}
+			continue
+		}
+		raw := json.RawMessage(data)
 		message, standard, decodeErr := decodeRequest(raw, connection.workspace)
 		if decodeErr != nil {
 			return
@@ -396,6 +406,8 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		State        string            `json:"state"`
 		NativeID     string            `json:"native_id"`
 		NativeUI     bool              `json:"native_ui"`
+		TerminalUI   bool              `json:"terminal_ui"`
+		Wanted       string            `json:"wanted_id"`
 		TUI          string            `json:"tui"`
 		Preflight    []json.RawMessage `json:"preflight"`
 		Cursor       int64             `json:"cursor"`
@@ -428,7 +440,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "native_tui_preflight_v1", "launch_v1", "terminal_stream_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":
@@ -628,6 +640,9 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 			var err error
 			session, err = server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
 			session.NativeUI = input.NativeUI
+			// The agent's own terminal UI runs on the server, viewed through
+			// Fennec's terminal stream (FEN-1395).
+			session.TerminalUI = input.TerminalUI && input.NativeUI
 			session.CreateRequest = input.Request
 			if err != nil {
 				return nil, err
@@ -637,8 +652,14 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 					session = existing
 					return nil
 				}
-				id, err := newSessionID(next)
-				if err != nil {
+				// A launch through the terminal stream names its session, as
+				// a Fennec launch does; the name is taken only when it is free.
+				id := input.Wanted
+				if id != "" {
+					if _, taken := next.Sessions[id]; taken || !sessionid.Valid(id) {
+						return errors.New("session name already belongs to another launch")
+					}
+				} else if id, err = newSessionID(next); err != nil {
 					return err
 				}
 				session.ID = id

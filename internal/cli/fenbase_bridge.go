@@ -189,7 +189,7 @@ func (h *fenbaseControl) launchFenbase(ctx, runCtx context.Context, link *fenbas
 		params[key] = value
 	}
 	var sent fenbasetui.Startup
-	if fenbaseNativeApp(harness) {
+	if fenbaseNativeApp(harness) && createParams["terminal_ui"] != true {
 		sent = fenbasetui.LoadStartup(fenbasetui.StartupPath(h.home))
 		params["tui"], params["preflight"] = "app-server", sent.Preflight()
 	}

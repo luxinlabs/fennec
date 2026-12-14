@@ -738,6 +738,14 @@ func (h *fenbaseControl) startSessionOnce(ctx context.Context, raw json.RawMessa
 		return nil, true, err
 	}
 	createParams := map[string]any{"harness": agent, "native_ui": true, "request_id": request}
+	// FEN-1395: on a server that serves Fennec's terminal stream every agent
+	// runs its own terminal UI there; the attach command views it.
+	if streamCtx, cancel := h.operationContext(ctx, runCtx, 10*time.Second); h.fenbaseStreams(streamCtx, link) {
+		cancel()
+		createParams["terminal_ui"] = true
+	} else {
+		cancel()
+	}
 	if model != "" {
 		createParams["model"] = model
 	}
