@@ -12,6 +12,21 @@ import (
 func (host *Host) recordTrajectory(line string, message map[string]any) error {
 	host.mu.Lock()
 	defer host.mu.Unlock()
+	if host.protocol == "codex" && message["method"] == "turn/started" && host.trajectoryTurn == "" {
+		params, _ := message["params"].(map[string]any)
+		thread, _ := params["threadId"].(string)
+		turn, _ := params["turn"].(map[string]any)
+		id, _ := turn["id"].(string)
+		if thread == host.remote && id != "" {
+			host.trajectoryTurn, host.turn = id, id
+			host.nativeTurn = true
+			host.itemIDs = map[string]int64{}
+			host.lastActive = time.Now().UTC()
+			if _, err := host.server.Store.AppendEvent(host.session, "turn.started", agentservice.TurnItem{Turn: id, State: "in_progress"}); err != nil {
+				return err
+			}
+		}
+	}
 	if host.trajectoryTurn == "" {
 		return nil
 	}
@@ -49,7 +64,7 @@ func (host *Host) recordTrajectory(line string, message map[string]any) error {
 		if host.trajectoryTurn == "" {
 			break
 		}
-		if update.Item != nil && update.Item.Kind == "user" {
+		if update.Item != nil && update.Item.Kind == "user" && !host.nativeTurn {
 			continue
 		}
 		host.itemSequence++
@@ -99,6 +114,7 @@ func (host *Host) recordTrajectory(line string, message map[string]any) error {
 }
 
 func (host *Host) beginTurnLocked(text, id string) error {
+	host.nativeTurn = false
 	host.trajectoryTurn, host.promptID = id, id
 	host.turn = ""
 	host.lastActive = time.Now().UTC()

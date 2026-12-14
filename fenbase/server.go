@@ -63,6 +63,7 @@ type peer struct {
 	mu              sync.Mutex
 	attachMu        sync.Mutex
 	controlProtocol bool
+	native          map[string]*nativeAttachment
 }
 
 func (connection *peer) send(message Message) error {
@@ -94,6 +95,7 @@ type Server struct {
 	panels           sync.Map
 	providerUsages   sync.Map
 	terminals        sync.Map
+	terminalCore     terminalCore
 	monitors         sync.Map
 	notified         sync.Map
 	admin            *adminMetrics
@@ -152,6 +154,9 @@ func (server *Server) Close() {
 	server.peerWG.Wait()
 	server.panels.Range(func(_, value any) bool { value.(*magpieweb.Cloud).Close(); return true })
 	server.hostWG.Wait()
+	server.terminalCore.mu.Lock()
+	server.terminalCore.closeLocked()
+	server.terminalCore.mu.Unlock()
 	server.backgroundWG.Wait()
 	server.notifyMu.Lock()
 	server.notifyClosed = true
@@ -209,6 +214,7 @@ func (server *Server) serveConnection(writer http.ResponseWriter, request *http.
 			<-streamDone
 		}
 		server.releaseControl(connection, "")
+		connection.closeNativeAttachments()
 		if registered {
 			server.peerWG.Done()
 		}
@@ -389,6 +395,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		Host         string           `json:"host"`
 		State        string           `json:"state"`
 		NativeID     string           `json:"native_id"`
+		NativeUI     bool             `json:"native_ui"`
 		Cursor       int64            `json:"cursor"`
 		Next         int64            `json:"next"`
 		Events       []RecordedEvent  `json:"events"`
@@ -408,6 +415,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		return map[string]string{"protocol": "fenbase/1"}, nil
 	case "api.methods":
 		methods := append([]string{"sessions.list", "sessions.attach", "sessions.send", "sessions.read", "sessions.stop", "session.create", "session.record", "session.start", "session.detach", "session.runtime", "session.respond", "session.request", "session.operation", "session.interrupt", "machine.enroll", "machine.read", "machine.remove", "operations.job", "operations.audit", "operations.status", "compute.acquire", "compute.list", "compute.renew", "compute.release", "compute.execute"}, boardMethods...)
+		methods = append(methods, "session.tui.prepare", "session.tui.open", "session.tui.read", "session.tui.write", "session.tui.close", "session.tui.resize")
 		methods = append(methods, panelMethods...)
 		methods = append(methods, operationsBoardMethods...)
 		methods = append(methods, previewMethods...)
@@ -418,7 +426,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		methods = append(methods, backupMethods...)
 		methods = append(methods, buildMethods...)
 		methods = append(methods, "admin.status")
-		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
+		return map[string]any{"version": control.Version, "methods": methods, "capabilities": []string{"native_tui_v1", "cursor_attach_v1", "turn_item_v1", "pending_request_v1", "input_operation_v1", "board_v1", "operations_v1", "preview_v1", "monitors_v1", "push_v1", "computer_v1", "lifecycle_v1", "backup_v1", "build_v1"}}, nil
 	case "harness.list":
 		return HarnessCatalog(), nil
 	case "harness.capabilities":
@@ -605,6 +613,7 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		return sessions, nil
 	case "session.create":
 		session, err := server.newSession(current, workspace, input.Harness, input.Model, input.Project, input.Location, input.Host)
+		session.NativeUI = input.NativeUI
 		if err != nil {
 			return nil, err
 		}
@@ -645,6 +654,14 @@ func (server *Server) dispatch(connection *peer, message Message) (any, error) {
 		}
 	}
 	switch message.Type {
+	case "session.tui.prepare", "session.tui.open", "session.tui.read", "session.tui.write", "session.tui.close", "session.tui.resize":
+		if session.Owner != current.ID {
+			return nil, errors.New("session owner required to attach its native UI")
+		}
+		if message.Type == "session.tui.prepare" {
+			return server.prepareNativeUI(connection, session)
+		}
+		return server.nativeOperation(connection, session, message)
 	case "session.runtime":
 		server.mu.Lock()
 		host := server.hosts[session.ID]

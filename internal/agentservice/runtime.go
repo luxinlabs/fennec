@@ -58,6 +58,7 @@ type Session struct {
 	ForkSequence uint64     `json:"fork_sequence,omitempty"`
 	ForkTurn     string     `json:"fork_turn,omitempty"`
 	NativeID     string     `json:"native_id,omitempty"`
+	NativeUI     bool       `json:"native_ui,omitempty"`
 	Error        string     `json:"error,omitempty"`
 	// Model is this session's own model; empty uses the agent's default.
 	Model string `json:"model,omitempty"`

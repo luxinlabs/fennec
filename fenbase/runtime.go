@@ -133,6 +133,10 @@ func (host *Host) Interrupt(session, turn string) error {
 	if err := host.authorized(); err != nil {
 		return err
 	}
+	if host.terminal != nil {
+		_, err := host.terminal.call("terminal.interrupt", nil)
+		return err
+	}
 	if !host.Capabilities().InterruptTurn {
 		return errors.New("adapter does not support turn interruption")
 	}

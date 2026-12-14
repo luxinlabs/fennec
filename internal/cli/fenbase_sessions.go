@@ -688,7 +688,7 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 	if err != nil {
 		return nil, true, err
 	}
-	createParams := map[string]any{"harness": agent}
+	createParams := map[string]any{"harness": agent, "native_ui": true}
 	if model != "" {
 		createParams["model"] = model
 	}

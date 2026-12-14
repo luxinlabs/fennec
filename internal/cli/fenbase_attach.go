@@ -96,6 +96,12 @@ func fenbaseAttach(arguments []string, input io.Reader, output io.Writer) error 
 	defer cancel()
 	link.Start(ctx)
 	defer link.Close()
+	if !*jsonOutput && *after != 0 {
+		return errors.New("event cursors require --json; native TUI attach restores the session itself")
+	}
+	if !*jsonOutput {
+		return fenbaseNativeAttach(ctx, link, home, session, input, output)
+	}
 	diagnostics := output
 	if *jsonOutput {
 		diagnostics = os.Stderr

@@ -15,6 +15,7 @@ import (
 	"fennec/internal/cloudtarget"
 	"fennec/internal/fenbaselink"
 	"fennec/internal/runta"
+	"fennec/internal/setup"
 	"fmt"
 	"io"
 	"net"
@@ -273,6 +274,17 @@ func findLocalFenbaseBinary(home, arch, explicitPath string) string {
 }
 
 func initAndStartRemoteFenbase(ctx context.Context, client *ssh.Client, remoteBin, user, password string) error {
+	// Native terminal agents use the same verified core distribution as
+	// Fennec. Provision it with the hosted server, not on the first attach.
+	if err := setup.ReconcileHerdr(ctx, client); err != nil {
+		return fmt.Errorf("prepare Fenbase terminal core: %w", err)
+	}
+	coreLink := filepath.Join(filepath.Dir(remoteBin), "hc")
+	if _, err := sshRunOutput(ctx, client, fmt.Sprintf(`set -eu
+if [ ! -e %s ]; then ln -s "$HOME/.local/bin/herdr-core" %s; fi
+`, shellQuote(coreLink), shellQuote(coreLink)), nil); err != nil {
+		return fmt.Errorf("link Fenbase terminal core: %w", err)
+	}
 	initCmd := fmt.Sprintf(`set -eu
 data="$HOME/.local/fennec/fenbase"
 mkdir -p "$data"

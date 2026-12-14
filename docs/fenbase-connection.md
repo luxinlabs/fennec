@@ -53,7 +53,7 @@ fen fenbase context list                                      # * marks the curr
 fen fenbase context current                                   # prints the name; --check also connects
 fen fenbase context use demo@fenbase.example
 fen fenbase context rename demo@fenbase.example demo
-fen fenbase attach <session-id>                               # follows the session on the current context
+fen fenbase attach <session-id>                               # opens the native agent UI on the current context
 fen fenbase call sessions.list                                # one protocol operation, JSON result
 fen fenbase call --session <id> session.runtime
 fen fenbase logout work                                       # same as fen fenbase context delete work
@@ -92,6 +92,37 @@ command; the daemon, Desktop and the menu bar always use the current context.
 selects it from environment variables, current context, arbitrary flags or
 malformed configuration. `fen attach --context NAME` is an explicit experimental
 selection only while the developer switch is on.
+
+## Native session attachment
+
+Interactive `fen fenbase attach ID` opens the agent's native UI. Desktop,
+the menu bar and terminal agent shims use this same entry.
+
+Codex stays in its lightweight cloud app-server. The local original Codex
+binary runs `--remote unix://... resume THREAD` against a private local socket;
+Fenbase carries the native JSON-RPC messages over its authenticated connection
+to a session-private app-server socket. History, input, approvals and interrupts
+use the real Codex protocol. The UI may operate only its attached thread, not
+change server credentials, create unrelated threads or invoke an unconfined
+execution API. Closing the UI leaves the supervisor and thread alive.
+
+For other agents, interactive sessions use the same hc terminal protocol as
+Fennec. Install `hc` beside the Fenbase server binary. The holder runs the
+native agent inside the existing Fenbase sandbox, with its scoped provider
+configuration and workspace. Attach forwards the real terminal paint, input
+and resize events; Ctrl-\ detaches without ending the agent. Reattachment
+restores hc's screen and scrollback. Native conversation files remain in the
+session's private home and use the shared Fennec history/resume resolvers.
+
+New UI launches persist `native_ui:true`. Existing non-Codex protocol sessions
+switch on explicit attach only when no turn is running. Background protocol
+clients continue to work without a terminal. A busy legacy session reports
+that its turn must finish before the presentation can switch.
+
+`--json [--after SEQUENCE]` is the explicit durable-event export interface.
+Interactive attach never silently falls back to the former line-oriented
+`Attached at sequence ...` client. A lost connection ends the attachment
+without replaying uncertain input; reconnect to the retained cloud session.
 
 ## Server administration
 

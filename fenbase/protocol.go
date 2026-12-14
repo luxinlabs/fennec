@@ -88,6 +88,9 @@ func (server *Server) clientSessionListing(sessions []Session) any {
 		server.mu.Unlock()
 		if host != nil {
 			host.mu.Lock()
+			if host.terminal != nil && host.terminal.status != "" {
+				status = host.terminal.status
+			}
 			if host.trajectoryTurn != "" {
 				status = "working"
 			}

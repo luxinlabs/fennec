@@ -84,6 +84,10 @@ type Host struct {
 	lastActive     time.Time
 	started        time.Time
 	freshThread    bool
+	nativeSocket   string
+	nativeClients  int
+	nativeTurn     bool
+	terminal       *hostTerminal
 }
 
 func (server *Server) startHost(connection *peer, session Session) (any, error) {
@@ -151,6 +155,10 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 		}
 	}
 	command := append([]string{}, config.Command...)
+	interactive := session.NativeUI && agent.ConfigID(session.Harness) != "codex"
+	if interactive {
+		command = nativeTerminalCommand(session.Harness, command)
+	}
 	if session.Harness == "claude" && session.NativeID != "" {
 		resume, err := agentcmd.ClaudeResume(session.NativeID)
 		if err != nil {
@@ -266,7 +274,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 		network = append(network, net.JoinHostPort(gateway.Hostname(), gatewayPort))
 	}
 	var sidecar []string
-	if session.Harness == "opencode" {
+	if session.Harness == "opencode" && !interactive {
 		readOnly = append(readOnly, command[0])
 		sidecar = []string{command[0], "serve", "--hostname", "127.0.0.1", "--port", "29999"}
 		executable, _ := os.Executable()
@@ -286,6 +294,26 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	}
 	sandbox := sandboxProfile{Command: command, Directory: work, ReadOnly: readOnly, Writable: []string{home, work}, Environment: environment, NetworkAllow: network, Sidecar: sidecar, SidecarReady: "127.0.0.1:29999"}
 	centralShell(&sandbox, home, agentSocket)
+	if interactive {
+		return server.startTerminalHost(connection, session, service, prepared, provenance, config, sandbox, token, mcpURL, stopAgent)
+	}
+	// Keep the lightweight app-server, but allow its native TUI to attach
+	// through a second authenticated client. The socket stays inside this
+	// session's private home; it is never a public network listener.
+	nativeSocket := ""
+	if agent.ConfigID(session.Harness) == "codex" {
+		for i := 1; i+1 < len(sandbox.Command); i++ {
+			if sandbox.Command[i] == "--listen" && sandbox.Command[i+1] == "stdio://" {
+				nativeSocket = filepath.Join(home, "a.sock")
+				if err := os.Remove(nativeSocket); err != nil && !os.IsNotExist(err) {
+					stopAgent()
+					return nil, err
+				}
+				sandbox.Command[i+1] = "unix://" + nativeSocket
+				break
+			}
+		}
+	}
 	process, cleanupSandbox, err := sandboxCommand(sandbox)
 	if err != nil {
 		stopAgent()
@@ -308,6 +336,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 		return nil, err
 	}
 	host := &Host{command: process, input: input, session: session, protocol: harnessProtocol(session.Harness), cleanup: cleanup, server: server, token: token, mcpURL: mcpURL, done: make(chan struct{}), lastActive: time.Now().UTC(), started: time.Now().UTC()}
+	host.nativeSocket = nativeSocket
 	host.generation = randomToken()
 	host.profile = config
 	host.key = provenance.Key
@@ -330,6 +359,23 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if err = process.Start(); err != nil {
 		cleanup()
 		return nil, err
+	}
+	if nativeSocket != "" {
+		// Drain process stdout independently; JSON-RPC is on the socket.
+		go io.Copy(io.Discard, output)
+		transport, err := dialNativeSocket(nativeSocket, 20*time.Second)
+		if err != nil {
+			process.Process.Kill()
+			process.Wait()
+			cleanup()
+			return nil, err
+		}
+		input.Close()
+		host.input = transport
+		output = transport
+		previousCleanup := host.cleanup
+		host.cleanup = func() { transport.Close(); previousCleanup() }
+		cleanup = host.cleanup
 	}
 	server.hosts[session.ID] = host
 	server.hostWG.Add(1)
@@ -498,6 +544,7 @@ func (host *Host) read(reader io.Reader, stderr bool) {
 			return
 		}
 		host.observeTurn(message)
+		host.observeNativeResolution(message)
 		if message["id"] == "new" && message["error"] != nil && host.retryCodexThread(message["error"]) {
 			continue
 		}
@@ -652,6 +699,9 @@ func (host *Host) mcpServers() []any {
 }
 
 func (host *Host) Input(text string) error {
+	if host.terminal != nil {
+		return host.terminal.send(text)
+	}
 	if err := host.authorized(); err != nil {
 		return err
 	}
@@ -687,6 +737,10 @@ func (host *Host) Input(text string) error {
 }
 
 func (host *Host) Stop() {
+	if host.terminal != nil {
+		host.terminal.stop()
+		return
+	}
 	if host.server != nil {
 		host.server.cancelExecutions(host.session.ID, "")
 	}
@@ -696,6 +750,12 @@ func (host *Host) Stop() {
 }
 
 func (host *Host) clientRequest(id any, method string, _ any) {
+	host.mu.Lock()
+	nativeUI := host.protocol == "codex" && host.nativeClients > 0
+	host.mu.Unlock()
+	if nativeUI {
+		return
+	} // The native UI answers interactive server requests.
 	if err := host.authorized(); err != nil {
 		host.write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": "session authority revoked"}})
 		return

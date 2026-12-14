@@ -155,14 +155,7 @@ func (terminal *serverTerminal) stop() {
 // terminalOperation is the terminal protocol: read output after a byte
 // offset (waiting for more), write input, and resize.
 func (server *Server) terminalOperation(service agentservice.Service, message Message) (any, error) {
-	var input struct {
-		ID     string `json:"id"`
-		After  int64  `json:"after"`
-		WaitMS int    `json:"wait_ms"`
-		Data   []byte `json:"data"`
-		Cols   int    `json:"cols"`
-		Rows   int    `json:"rows"`
-	}
+	var input terminalInput
 	if json.Unmarshal(message.Data, &input) != nil || input.ID == "" {
 		return nil, errors.New("invalid terminal request")
 	}
@@ -170,7 +163,20 @@ func (server *Server) terminalOperation(service agentservice.Service, message Me
 	if terminal == nil {
 		return nil, errors.New("terminal not found")
 	}
-	switch message.Type {
+	return terminal.operate(message.Type, input)
+}
+
+type terminalInput struct {
+	ID     string `json:"id"`
+	After  int64  `json:"after"`
+	WaitMS int    `json:"wait_ms"`
+	Data   []byte `json:"data"`
+	Cols   int    `json:"cols"`
+	Rows   int    `json:"rows"`
+}
+
+func (terminal *serverTerminal) operate(operation string, input terminalInput) (any, error) {
+	switch operation {
 	case "terminal.write":
 		if len(input.Data) == 0 || len(input.Data) > 65536 {
 			return nil, errors.New("terminal input must contain 1-65536 bytes")
