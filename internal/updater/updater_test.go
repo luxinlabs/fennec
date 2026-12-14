@@ -261,7 +261,7 @@ func TestFreshStatusRetriesFailedCheck(t *testing.T) {
 			http.Error(w, "busy", http.StatusBadGateway)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.2.100", "assets": []map[string]any{}})
+		_, _ = fmt.Fprint(w, completeFeed("0.2.100"))
 	}))
 	defer srv.Close()
 	s := NewService(Config{Current: "0.2.100", Feed: func() string { return srv.URL }, Arch: "arm64", HTTPClient: srv.Client(), AutoEnabled: func() bool { return true }})
@@ -301,7 +301,7 @@ func TestOfficialGitHubReleasePrefersR2MirrorWithGitHubFallback(t *testing.T) {
 			}
 		]
 	}`)
-	rel, err := decodeReleaseFeed(context.Background(), http.DefaultClient, raw)
+	rel, err := decodeReleaseFeed(context.Background(), http.DefaultClient, raw, "arm64")
 	if err != nil {
 		t.Fatalf("decodeReleaseFeed: %v", err)
 	}

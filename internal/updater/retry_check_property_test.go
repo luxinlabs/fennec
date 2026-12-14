@@ -27,9 +27,9 @@ func TestPropertyFreshStatusRetriesStaleLatestAndRetryableErrors(t *testing.T) {
 			checked <- struct{}{}
 			switch feed {
 			case "latest":
-				return feedResponse(200, `{"version":"0.2.100"}`), nil
+				return feedResponse(200, completeFeed("0.2.100")), nil
 			case "newer":
-				return feedResponse(200, `{"version":"0.3.0"}`), nil
+				return feedResponse(200, completeFeed("0.3.0")), nil
 			}
 			return feedResponse(503, "unavailable"), nil
 		})}

@@ -18,6 +18,9 @@ import schema from './telemetry-schema.json' with { type: 'json' };
 export const MAX_TELEMETRY_BYTES = 16384;
 export const MAX_TELEMETRY_EVENTS = 20;
 
+const RELEASE_VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,10}$/;
+const UPDATE_CHECK_FIELDS = new Set(['target_version', 'update_source', 'update_stage', 'update_reason']);
+
 const VERSION = /^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,10}(-(dev|nightly)(\.[0-9A-Za-z]{1,16}){0,3})?$/;
 // Minimum accepted sender version (FEN-1147):
 // Pre-0.5.45 builds had client retry/polling storms (fixed by FEN-1026
@@ -111,9 +114,12 @@ export function sanitizeEvent(raw) {
     if (event.event === 'agent_location_snapshot' && !['local', 'cloud'].includes(raw.step)) return undefined;
   }
   for (const [field, kind] of Object.entries(spec.fields)) {
+    // These column aliases belong only to update_check, not other operations.
+    if (UPDATE_CHECK_FIELDS.has(field) && raw.op !== 'update_check') continue;
     let value;
     if (kind === 'number') value = number(raw[field]);
     else if (kind === 'timestamp') value = Number.isSafeInteger(raw[field]) && raw[field] > 0 && raw[field] <= Date.now() + 86400000 ? raw[field] : undefined;
+    else if (kind === 'release_version') value = typeof raw[field] === 'string' && raw[field].match(RELEASE_VERSION)?.[0] === raw[field] ? raw[field] : undefined;
     else if (kind === 'bool') value = typeof raw[field] === 'boolean' ? raw[field] : undefined;
     else if (kind.startsWith('enum:')) value = member(kind.slice(5), raw[field]);
     if (value !== undefined) event[field] = value;

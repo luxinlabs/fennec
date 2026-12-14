@@ -243,6 +243,13 @@ func (s *sender) recordLocked(client, event string, fields Fields) {
 		e["user_id"] = s.user
 	}
 	for k, v := range fields {
+		if k == "target_version" {
+			version, ok := v.(string)
+			if event == "operation_finished" && fields["op"] == "update_check" && ok && numericReleaseVersion.MatchString(version) {
+				e[k] = version
+			}
+			continue
+		}
 		if _, common := e[k]; !common && k != "user_id" && (safeValue(v) || safeTraceValue(k, v)) {
 			e[k] = v
 		}
@@ -455,6 +462,8 @@ func Channel(version string) string {
 		return "stable"
 	}
 }
+
+var numericReleaseVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,10}$`)
 
 var schemaWord = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 

@@ -31,7 +31,7 @@ func TestPropertyOfficialFeedFailuresUseTheFallback(t *testing.T) {
 			}
 			switch outcome {
 			case "ok":
-				return feedResponse(200, `{"version":"`+versions[url]+`"}`), nil
+				return feedResponse(200, completeFeed(versions[url])), nil
 			case "status":
 				return feedResponse(proptest.Pick(r, 301, 403, 404, 429, 500, 502, 503), "unavailable"), nil
 			case "network":
@@ -40,7 +40,7 @@ func TestPropertyOfficialFeedFailuresUseTheFallback(t *testing.T) {
 				return feedResponse(200, proptest.Pick(r, "<html>", `{"version":`, "")), nil
 			}
 		})}
-		release, err := FetchLatest(context.Background(), client, feedURL)
+		release, err := fetchLatestForArch(context.Background(), client, feedURL, "arm64")
 		switch {
 		case primary == "ok":
 			if err != nil || release.Version != versions[feedURL] || len(requests) != 1 {

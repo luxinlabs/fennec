@@ -27,13 +27,19 @@ func ErrorKind(err error) string {
 	if errors.Is(err, context.Canceled) {
 		return "canceled"
 	}
+	var classified interface{ TelemetryKind() string }
+	hasKind := errors.As(err, &classified)
+	// A feed's typed metadata error keeps its JSON cause for local diagnosis,
+	// but reports the failed operation rather than generic JSON decoding.
+	if hasKind && classified.TelemetryKind() == "metadata" {
+		return "metadata"
+	}
 	var syntax *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &syntax) || errors.As(err, &typeErr) {
 		return "decode"
 	}
-	var classified interface{ TelemetryKind() string }
-	if errors.As(err, &classified) {
+	if hasKind {
 		switch kind := classified.TelemetryKind(); kind {
 		case "quota", "provider", "auth", "billing", "rate_limited", "timeout", "http_4xx", "http_5xx", "not_found", "conflict", "no_model",
 			"network", "canceled", "disk", "remote_command", "decode", "unavailable", "invalid", "model":

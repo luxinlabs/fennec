@@ -43,7 +43,7 @@ func TestOfficialFeedFallback(t *testing.T) {
 					return nil, fmt.Errorf("unexpected request")
 				}
 			})}
-			release, err := FetchLatest(context.Background(), client, DefaultFeedURL)
+			release, err := fetchLatestForArch(context.Background(), client, DefaultFeedURL, "arm64")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestFeedFallbackBoundaries(t *testing.T) {
 			client := &http.Client{Transport: feedTransport(func(request *http.Request) (*http.Response, error) {
 				calls++
 				if scenario == "success" {
-					return feedResponse(200, `{"version":"0.5.38"}`), nil
+					return feedResponse(200, completeFeed("0.5.38")), nil
 				}
 				if scenario == "cancelled" {
 					cancel()
@@ -98,7 +98,7 @@ func TestFeedFallbackBoundaries(t *testing.T) {
 				}
 				return feedResponse(403, "forbidden"), nil
 			})}
-			_, err := FetchLatest(ctx, client, feedURL)
+			_, err := fetchLatestForArch(ctx, client, feedURL, "arm64")
 			if scenario == "success" && err != nil || scenario != "success" && err == nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -126,9 +126,9 @@ func TestFeedFallbackAfterTimeout(t *testing.T) {
 			<-request.Context().Done()
 			return nil, request.Context().Err()
 		}
-		return feedResponse(200, `{"version":"0.5.38"}`), nil
+		return feedResponse(200, completeFeed("0.5.38")), nil
 	})}
-	release, err := FetchLatest(context.Background(), client, DefaultFeedURL)
+	release, err := fetchLatestForArch(context.Background(), client, DefaultFeedURL, "arm64")
 	if err != nil || release.Version != "0.5.38" {
 		t.Fatalf("release=%+v error=%v", release, err)
 	}
@@ -146,7 +146,7 @@ func TestLiveFeedFallback(t *testing.T) {
 		}
 		return http.DefaultTransport.RoundTrip(request)
 	})}
-	release, err := FetchLatest(context.Background(), client, DefaultFeedURL)
+	release, err := fetchLatestForArch(context.Background(), client, DefaultFeedURL, "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestRateLimitedR2ChecksumsFallBackToGitHub(t *testing.T) {
 			return nil, fmt.Errorf("unexpected request")
 		}
 	})}
-	release, err := FetchLatest(context.Background(), client, DefaultFeedURL)
+	release, err := fetchLatestForArch(context.Background(), client, DefaultFeedURL, "arm64")
 	if err != nil {
 		t.Fatal(err)
 	}

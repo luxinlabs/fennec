@@ -1033,3 +1033,29 @@ existing policy; it does not introduce a single-stream fallback. A successful
 parallel retry reports parallel. No URL, path, response header or error text is
 sent. Event column aliases fall back to the original field for other operations
 (e.g. login method and HTTP route), preserving their historical storage.
+
+### Update feed diagnostics (FEN-1399)
+
+`operation_finished op=update_check` distinguishes `error=timeout` (including
+checksum requests) from `error=metadata` (incomplete or failed metadata), and
+retains `canceled`. A failed feed never supplies an unverified target ZIP to
+staging. The R2 feed and its checksum mirrors have a 10-second budget; GitHub
+feed fallback uses the remaining part of the shared 30-second check budget.
+A shorter caller deadline and cancellation always win.
+
+| Field | AE column | Meaning |
+|---|---|---|
+| `update_source` | blob17 | Final feed source: `r2`, `github`, or `custom`; not the ZIP or checksum host. |
+| `target_version` | blob18 | Final attempt's parsed numeric release version (`N.N.N` only), if known. Custom suffixes and build metadata are omitted. Sender `version` is unchanged. |
+| `update_stage` | blob19 | `feed`, `checksum`, `asset`, or `complete`. |
+| `update_reason` | blob20 | `ok`, `fallback` (recovered through GitHub), `request_failed`, `http_status`, `invalid_response`, `missing_asset`, `missing_url`, `missing_digest`, `timeout`, or `canceled`. |
+
+HTTP status is retained in `status` when the final error carries it. These
+optional aliases are accepted only for `update_check`; other operations keep
+their existing project/message/run IDs and message_kind columns. Initial and
+intermediate requests are not separate operation completions. A successful
+fallback reports its selected release and `github/complete/fallback`; it does
+not claim that R2 succeeded. A failed fallback reports its final attempt, while
+both typed errors remain available locally. No URL, path, header, asset name,
+error message or custom version suffix is uploaded. Deploy the receiver changes
+before expecting these new fields or `metadata` to be retained in production.

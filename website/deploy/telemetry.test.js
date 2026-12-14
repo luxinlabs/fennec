@@ -456,3 +456,23 @@ test('update transfer fields survive ingestion without changing other operation 
   assert.equal(invalid.download_method, undefined);
   assert.equal(invalid.fallback_reason, undefined);
 });
+
+test('update check retains bounded metadata diagnostics without changing other operations', () => {
+  const raw = { ...base, event: 'operation_finished', op: 'update_check', outcome: 'failed', error: 'metadata',
+    target_version: '0.5.63', update_source: 'r2', update_stage: 'checksum', update_reason: 'missing_digest',
+    url: 'https://private.example', path: '/Users/private', error_text: 'private error' };
+  const event = sanitizeEvent(raw);
+  const point = dataPoint(event);
+  assert.equal(event.error, 'metadata');
+  assert.deepEqual(point.blobs.slice(16, 20), ['r2', '0.5.63', 'checksum', 'missing_digest']);
+  for (const field of ['url', 'path', 'error_text']) assert.equal(event[field], undefined);
+  for (const value of ['0.5.63-dev.private', '0.5.63+private', '0.5.63\n', 'https://private.example', '/Users/private', '99999.5.63']) {
+    assert.equal(sanitizeEvent({ ...raw, target_version: value }).target_version, undefined);
+  }
+  for (const field of ['update_source', 'update_stage', 'update_reason']) {
+    assert.equal(sanitizeEvent({ ...raw, [field]: '/Users/private' })[field], undefined);
+  }
+  const other = sanitizeEvent({ ...raw, op: 'message_send', project_id: INSTALL, message_id: SESSION, run_id: INSTALL, message_kind: 'session' });
+  for (const field of ['target_version', 'update_source', 'update_stage', 'update_reason']) assert.equal(other[field], undefined);
+  assert.deepEqual(dataPoint(other).blobs.slice(16, 20), [INSTALL, SESSION, INSTALL, 'session']);
+});

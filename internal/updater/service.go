@@ -245,13 +245,13 @@ func (s *Service) Check(ctx context.Context, downloadIfFound bool) Snapshot {
 	telemetry.Record("update_state", telemetry.Fields{"step": "checking"})
 	started := time.Now()
 	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	rel, err := FetchLatest(checkCtx, s.cfg.HTTPClient, s.cfg.Feed())
+	rel, err := fetchLatestForArch(checkCtx, s.cfg.HTTPClient, s.cfg.Feed(), s.cfg.Arch)
 	var download int64
 	if err == nil && Newer(rel.Version, s.cfg.Current) {
 		download = rel.Assets[AppAssetName(rel.Version, s.cfg.Arch)].Size
 	}
 	cancel()
-	telemetry.Operation("update_check", started, err, nil)
+	telemetry.Operation("update_check", started, err, feedCheckFields(rel, err))
 
 	s.mu.Lock()
 	if err != nil {

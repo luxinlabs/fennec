@@ -68,6 +68,10 @@ func checkEvent(t *testing.T, s schemaFile, e map[string]any) {
 			if _, ok := value.(float64); !ok {
 				t.Fatalf("%s.%s = %v is not a number", name, field, value)
 			}
+		case kind == "release_version":
+			if v, ok := value.(string); !ok || !regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,10}$`).MatchString(v) {
+				t.Fatalf("%s.%s = %v is not a numeric release version", name, field, value)
+			}
 		case kind == "bool":
 			if _, ok := value.(bool); !ok {
 				t.Fatalf("%s.%s = %v is not a bool", name, field, value)
@@ -434,5 +438,32 @@ func TestReloadAppliesTheSwitchAtOnce(t *testing.T) {
 	Flush(context.Background())
 	if got := r.take(); len(got) != 0 {
 		t.Fatalf("sent after telemetry was turned off: %v", got)
+	}
+}
+
+func TestUpdateCheckTargetVersionLeavesSenderOnlyAsNumericRelease(t *testing.T) {
+	r, _ := setup(t)
+	s := loadSchema(t)
+	versions := []any{"0.5.63", "0.5.63-dev.private", "0.5.63+private", "0.5.63\n", "/Users/private", "private", 123}
+	for _, version := range versions {
+		Operation("update_check", time.Now(), nil, Fields{
+			"target_version": version, "update_source": "github", "update_stage": "complete", "update_reason": "fallback",
+		})
+	}
+	Operation("message_send", time.Now(), nil, Fields{"target_version": "0.5.63"})
+	Flush(context.Background())
+	events := r.take()
+	if len(events) != len(versions)+1 {
+		t.Fatalf("got %d events", len(events))
+	}
+	for i, event := range events {
+		checkEvent(t, s, event)
+		if i == 0 {
+			if event["target_version"] != "0.5.63" {
+				t.Fatalf("target lost before sending: %v", event)
+			}
+		} else if _, exists := event["target_version"]; exists {
+			t.Fatalf("invalid or unrelated target version escaped: %v", event)
+		}
 	}
 }

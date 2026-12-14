@@ -48,6 +48,7 @@ type Release struct {
 	Notes   string           `json:"notes"`
 	URL     string           `json:"url"`
 	Assets  map[string]Asset `json:"assets"`
+	check   feedCheck
 }
 
 // AppAssetName returns the expected macOS archive name for version and arch.
@@ -67,6 +68,13 @@ func TargetArch() string {
 // FetchLatest queries feedURL and resolves asset SHA-256 digests from either
 // inline asset metadata or the release's SHA256SUMS file.
 func FetchLatest(ctx context.Context, httpClient *http.Client, feedURL string) (*Release, error) {
+	return fetchLatestForArch(ctx, httpClient, feedURL, TargetArch())
+}
+
+func fetchLatestForArch(ctx context.Context, httpClient *http.Client, feedURL, arch string) (*Release, error) {
+	// The feed, checksum mirrors and GitHub fallback share one total budget.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if feedURL == "" {
 		feedURL = FeedURL()
 	}
@@ -79,40 +87,57 @@ func FetchLatest(ctx context.Context, httpClient *http.Client, feedURL string) (
 		primaryCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	release, err := fetchLatest(primaryCtx, httpClient, feedURL)
+	release, err := fetchLatest(primaryCtx, httpClient, feedURL, arch)
 	if err == nil || feedURL != DefaultFeedURL || ctx.Err() != nil {
 		return release, err
 	}
-	release, fallbackErr := fetchLatest(ctx, httpClient, DefaultFallbackFeedURL)
+	release, fallbackErr := fetchLatest(ctx, httpClient, DefaultFallbackFeedURL, arch)
 	if fallbackErr != nil {
-		return nil, fmt.Errorf("R2 update feed: %v; fallback update feed: %w", err, fallbackErr)
+		return nil, &feedFallbackError{Primary: err, Final: fallbackErr}
 	}
+	release.check.Reason = "fallback"
 	return release, nil
 }
 
-func fetchLatest(ctx context.Context, httpClient *http.Client, feedURL string) (*Release, error) {
+func fetchLatest(ctx context.Context, httpClient *http.Client, feedURL, arch string) (release *Release, resultErr error) {
+	defer func() {
+		if resultErr != nil {
+			resultErr = withFeedSource(resultErr, feedSource(feedURL))
+		} else {
+			release.check = feedCheck{Source: feedSource(feedURL), Stage: "complete", Reason: "ok", TargetVersion: release.Version}
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, newFeedError("feed", "request_failed", "", err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json, application/json")
 	req.Header.Set("User-Agent", "Fennec-Updater")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, newFeedError("feed", "request_failed", "", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("update feed HTTP %d", resp.StatusCode)
+		return nil, newFeedError("feed", "http_status", "", feedHTTPError(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
-	if err != nil || len(body) > 4<<20 {
-		return nil, fmt.Errorf("invalid update feed response")
+	if err != nil {
+		return nil, newFeedError("feed", "invalid_response", "", err)
 	}
-	return decodeReleaseFeed(ctx, httpClient, body)
+	if len(body) > 4<<20 {
+		return nil, newFeedError("feed", "invalid_response", "", fmt.Errorf("update feed exceeds size limit"))
+	}
+	return decodeReleaseFeed(ctx, httpClient, body, arch)
 }
 
-func decodeReleaseFeed(ctx context.Context, httpClient *http.Client, raw []byte) (*Release, error) {
+func decodeReleaseFeed(ctx context.Context, httpClient *http.Client, raw []byte, arch string) (release *Release, resultErr error) {
+	var targetVersion string
+	defer func() {
+		if resultErr != nil {
+			resultErr = asFeedError(resultErr, "feed", "invalid_response", targetVersion)
+		}
+	}()
 	var probe struct {
 		TagName    string          `json:"tag_name"`
 		Version    string          `json:"version"`
@@ -138,6 +163,7 @@ func decodeReleaseFeed(ctx context.Context, httpClient *http.Client, raw []byte)
 	if !ok {
 		return nil, fmt.Errorf("update feed has invalid version %q", versionRaw)
 	}
+	targetVersion = version
 	notes := probe.Notes
 	if notes == "" {
 		notes = probe.Body
@@ -208,20 +234,32 @@ func decodeReleaseFeed(ctx context.Context, httpClient *http.Client, raw []byte)
 		}
 	}
 
-	needSums := false
-	for name, asset := range rel.Assets {
-		if strings.HasSuffix(name, ".zip") && asset.SHA256 == "" {
-			needSums = true
-			break
-		}
+	// Only the archive this client can install is required. An unrelated asset
+	// must not block an otherwise complete release for this architecture.
+	targetName := AppAssetName(version, arch)
+	target, exists := rel.Assets[targetName]
+	if !exists {
+		return nil, newFeedError("asset", "missing_asset", version, fmt.Errorf("release has no target ZIP"))
 	}
-	if needSums {
+	if len(assetURLs(target)) == 0 {
+		return nil, newFeedError("asset", "missing_url", version, fmt.Errorf("target ZIP has no download URL"))
+	}
+	if target.SHA256 == "" {
+		var lastErr error
 		for _, sumsURL := range sumsURLs {
+			if err := ctx.Err(); err != nil {
+				return nil, newFeedError("checksum", "request_failed", version, err)
+			}
 			sums, err := fetchSHA256Sums(ctx, httpClient, sumsURL)
 			if err != nil {
+				lastErr = newFeedError("checksum", "request_failed", version, err)
 				if ctx.Err() != nil {
-					break
+					return nil, lastErr
 				}
+				continue
+			}
+			if sums[targetName] == "" {
+				lastErr = newFeedError("checksum", "missing_digest", version, fmt.Errorf("checksum list has no valid target ZIP digest"))
 				continue
 			}
 			for name, sum := range sums {
@@ -230,8 +268,18 @@ func decodeReleaseFeed(ctx context.Context, httpClient *http.Client, raw []byte)
 					rel.Assets[name] = asset
 				}
 			}
+			lastErr = nil
 			break
 		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		if rel.Assets[targetName].SHA256 == "" {
+			return nil, newFeedError("checksum", "missing_digest", version, fmt.Errorf("target ZIP is missing a verified SHA-256 digest"))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, newFeedError("feed", "request_failed", version, err)
 	}
 	return rel, nil
 }
@@ -260,7 +308,7 @@ func fetchSHA256Sums(ctx context.Context, httpClient *http.Client, sumsURL strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("SHA256SUMS HTTP %d", resp.StatusCode)
+		return nil, feedHTTPError(resp.StatusCode)
 	}
 	out := map[string]string{}
 	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 256<<10))
