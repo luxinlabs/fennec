@@ -363,7 +363,7 @@ func (server *Server) startHost(connection *peer, session Session) (any, error) 
 	if nativeSocket != "" {
 		// Drain process stdout independently; JSON-RPC is on the socket.
 		go io.Copy(io.Discard, output)
-		transport, err := dialNativeSocket(nativeSocket, 20*time.Second)
+		transport, err := dialNativeSocket(nativeSocket, process.Process.Pid, 20*time.Second)
 		if err != nil {
 			process.Process.Kill()
 			process.Wait()

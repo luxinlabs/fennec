@@ -7,6 +7,9 @@ import (
 	"fennec/internal/agent"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +24,11 @@ type nativeSocketStream struct {
 	pending *bytes.Reader
 }
 
-func dialNativeSocket(path string, wait time.Duration) (*nativeSocketStream, error) {
+func dialNativeSocket(path string, pid int, wait time.Duration) (*nativeSocketStream, error) {
 	deadline := time.Now().Add(wait)
-	dialer := websocket.Dialer{HandshakeTimeout: time.Second, NetDial: func(_, _ string) (net.Conn, error) { return net.DialTimeout("unix", path, time.Second) }}
+	dialer := websocket.Dialer{HandshakeTimeout: time.Second, NetDial: func(_, _ string) (net.Conn, error) {
+		return net.DialTimeout("unix", nativeSocketPath(path, pid), time.Second)
+	}}
 	for {
 		conn, _, err := dialer.Dial("ws://localhost/", nil)
 		if err == nil {
@@ -35,6 +40,18 @@ func dialNativeSocket(path string, wait time.Duration) (*nativeSocketStream, err
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// Codex advertises a symlink into its fixed /tmp/codex-daemon-0 directory.
+// That directory is inside this process's private mount namespace, not the
+// server's /tmp. Resolve only this reserved alias through the live sandbox
+// process; do not expose host temporary files or share socket directories.
+func nativeSocketPath(path string, pid int) string {
+	target, err := os.Readlink(path)
+	if err == nil && pid > 0 && filepath.Dir(target) == "/tmp/codex-daemon-0" {
+		return filepath.Join("/proc", strconv.Itoa(pid), "root", target)
+	}
+	return path
 }
 func (stream *nativeSocketStream) Read(data []byte) (int, error) {
 	if stream.pending == nil || stream.pending.Len() == 0 {
@@ -135,7 +152,7 @@ func (server *Server) nativeOperation(connection *peer, session Session, message
 			connection.native[id] = attachment
 			return map[string]string{"attachment": id, "agent": session.Harness, "ui": "terminal"}, nil
 		}
-		stream, err := dialNativeSocket(socket, time.Second)
+		stream, err := dialNativeSocket(socket, host.command.Process.Pid, time.Second)
 		if err != nil {
 			return nil, err
 		}
