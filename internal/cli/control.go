@@ -299,7 +299,13 @@ func registerControlApplication(ctx context.Context, services *daemonServices, e
 	installLogExport(home, executable, controller)
 	controller.Settings = func() any {
 		auditRes, _ := auditStore.Query(audit.QueryOptions{SummaryOnly: true})
-		return desktopSettingsResponse(home, settings.snapshot().(desktopPreferences), auditRes.Summary)
+		response := desktopSettingsResponse(home, settings.snapshot().(desktopPreferences), auditRes.Summary)
+		// FEN-1380: the selected service, only while it is a Fenbase context
+		// (never with the developer switch off).
+		if service := fenbase.serviceContext(); service != "" {
+			response["fenbase_service"] = service
+		}
+		return response
 	}
 	controller.Additional["audit.list"] = func(_ context.Context, raw json.RawMessage) (any, error) {
 		var opts audit.QueryOptions

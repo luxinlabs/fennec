@@ -141,6 +141,27 @@ every `fenbase.status`, so a change made while the daemon was not listening is
 picked up on the next status read. Desktop's Log in / Use / Log out go through
 the daemon, which writes the same files, so `fen fenbase context list` shows them too.
 
+### The selected service
+
+`config.json` also holds `selected`: the one service choice for new sessions
+(FEN-1380). While it is true and the developer switch is on, new sessions start
+on the current context; otherwise on Fennec. Logging in or saving a context
+never sets it. It is set by the menu bar's service switch, Desktop's Use, and
+`fen fenbase context use NAME` (all `fenbaselink.Use`), and cleared by choosing
+Fennec there (`fenbase.select {name: ""}`, `fen fenbase context use --fennec`)
+or deleting the context. Every entry reads this same choice, so a switch
+applies at once without restarting a terminal or an app:
+
+| Entry | How it follows |
+| --- | --- |
+| Menu bar | `state.get` settings carry `fenbase_service` (the context name) while Fenbase is selected; the panel adopts it, also after a restart |
+| Desktop Sessions | a `sessions.wait` that names no backend answers `{service: "fenbase:<context>"}`; Desktop then lists and creates there, and goes back when its wait (`service: true`) reports `service_changed` |
+| `codex`, `claude`, ... in a terminal | a command that would open a Fennec cloud session calls `sessions.start {backend: "fenbase", directory, arguments}` and attaches with `fen fenbase attach` |
+| `fen sessions`, `fen attach ID` | list the selected context; attach there when it knows the ID, else as before |
+
+Running sessions are not moved or stopped by a switch. With the developer
+switch off none of these paths reads the context file.
+
 The macOS Keychain is not used yet: the signed `fennec-credentials` helper
 stores the single Runta token and the `security` tool would put the password
 in argv. A Keychain-backed credentials store can replace the file behind the
@@ -148,11 +169,13 @@ same functions later.
 
 ## Daemon control methods
 
-`fenbase.status` → `{configured, context, contexts: [{name, server, current}],
+`fenbase.status` → `{configured, context, selected, contexts: [{name, server, current}],
 status: {state, context, target, user, workspace, source, origin, error, since}, hosting}`
 (servers and `target` never include the password),
 `fenbase.connect {uri, name?, insecure_loopback?}` (log in: verify, save as a
-context, make it current), `fenbase.use {name}`, `fenbase.logout {name?}`
+context, make it current), `fenbase.use {name}` (also selects it as the
+service), `fenbase.select {name}` (the service switch; an empty name is
+Fennec), `fenbase.logout {name?}`
 (default: the current context), `fenbase.reload`,
 `fenbase.call {op, session?, params?}` (not `session.attach` or `auth.*`), and
 `fenbase.hosted.create {name?, workspace?, user?, context?}`, which creates an

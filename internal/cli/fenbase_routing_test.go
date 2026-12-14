@@ -423,3 +423,68 @@ func TestFenbaseStartForwardsShellModelProjectToSessionCreate(t *testing.T) {
 		t.Fatalf("sessions after the starts = %+v, want one with model gpt-5", listing.Sessions)
 	}
 }
+
+// FEN-1380: the selected service is one daemon-held choice. While a Fenbase
+// context is selected, a sessions.wait that names no backend reports it and
+// settings carry it; selecting Fennec restores the legacy answers.
+func TestFenbaseSelectedServiceIsSharedByDefaultWait(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(fenbaselink.EnvConfig, "")
+	t.Setenv(fenbaselink.EnvURI, "")
+	t.Setenv(fenbaselink.EnvContext, "")
+
+	fbSrv := startTestFenbaseServer(t, "demo")
+	if _, err := fenbaselink.Login(home, fbSrv.uri, "ctx-a", true, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	settings := newDesktopSettingsWithMagpie(home, func() bool { return false })
+	manager := account.New(ctx, account.FileCredentials{Path: filepath.Join(home, "creds")}, "")
+	services := newDaemonServices(home, manager)
+	controller := registerControlApplication(ctx, services, "/bin/true", settings, audit.NewStore(home))
+	handlers := controller.Handlers()
+	if _, err := handlers["settings.set"](ctx, json.RawMessage(`{"fenbase":true}`)); err != nil {
+		t.Fatalf("enable fenbase: %v", err)
+	}
+	service := func() any {
+		t.Helper()
+		value, err := handlers["settings.get"](ctx, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("settings.get: %v", err)
+		}
+		return value.(map[string]any)["fenbase_service"]
+	}
+	var fault *control.Fault
+	if _, err := handlers["sessions.wait"](ctx, json.RawMessage(`{"wait_ms":10}`)); !errors.As(err, &fault) || fault.Code != "not_ready" {
+		t.Fatalf("sessions.wait before selecting = %v, want legacy not_ready", err)
+	}
+	if got := service(); got != nil {
+		t.Fatalf("fenbase_service before selecting = %v", got)
+	}
+	if _, err := handlers["fenbase.select"](ctx, json.RawMessage(`{"name":"ctx-a"}`)); err != nil {
+		t.Fatalf("fenbase.select ctx-a: %v", err)
+	}
+	waited, err := handlers["sessions.wait"](ctx, json.RawMessage(`{"wait_ms":10}`))
+	if err != nil {
+		t.Fatalf("sessions.wait with Fenbase selected: %v", err)
+	}
+	if reply, ok := waited.(map[string]any); !ok || reply["service"] != "fenbase:ctx-a" {
+		t.Fatalf("sessions.wait with Fenbase selected = %+v", waited)
+	}
+	if got := service(); got != "ctx-a" {
+		t.Fatalf("fenbase_service = %v", got)
+	}
+	if _, err := handlers["fenbase.select"](ctx, json.RawMessage(`{"name":""}`)); err != nil {
+		t.Fatalf("fenbase.select Fennec: %v", err)
+	}
+	if _, err := handlers["sessions.wait"](ctx, json.RawMessage(`{"wait_ms":10}`)); !errors.As(err, &fault) || fault.Code != "not_ready" {
+		t.Fatalf("sessions.wait after selecting Fennec = %v, want legacy not_ready", err)
+	}
+	if _, err := handlers["sessions.wait"](ctx, json.RawMessage(`{"backend":"fenbase","service":true,"since":"","wait_ms":10}`)); !errors.As(err, &fault) || fault.Code != "service_changed" {
+		t.Fatalf("following wait after selecting Fennec = %v, want service_changed", err)
+	}
+	if got := service(); got != nil {
+		t.Fatalf("fenbase_service after selecting Fennec = %v", got)
+	}
+}

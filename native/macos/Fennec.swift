@@ -184,6 +184,10 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
     private var visibleRefreshTab = "sessions"
     private var fenbaseEnabled = false
     private var activeServiceContext: String? = nil
+    // FEN-1380: the daemon keeps the selected service for every client. A
+    // choice made here is on its way there until these clear.
+    private var pendingServiceContext: String? = nil
+    private var serviceChosenAt = Date.distantPast
     private var fenbaseDataGeneration = 0
     private var fenbaseInstallPollScheduled = false
     private var activeAuditFilter = "all"
@@ -1195,6 +1199,19 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
 	                loadFenbaseContexts()
 	            }
 	        }
+	        // FEN-1380: follow the service selected in Desktop, by fen or
+	        // before a restart. A choice just made here is not undone by a
+	        // state read that started before it; the next read decides.
+	        if fenbaseEnabled {
+	            let service = preferences["fenbase_service"] as? String ?? ""
+	            if service != (activeServiceContext ?? "") {
+	                if pendingServiceContext != nil || Date().timeIntervalSince(serviceChosenAt) < 3 {
+	                    lastState = nil
+	                } else {
+	                    switchService(context: service, adopt: true)
+	                }
+	            }
+	        }
 	        if preferences["initialized"] as? Bool != true {
 	            render("renderMagpiePreference",[preferences["magpie"] as? Bool ?? false])
 	            render("renderDeveloperPreferences",[preferences])
@@ -2077,8 +2094,12 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             }
         }
     }
-    private func switchService(context: String?) {
+    // chosen: the person picked it here, so the daemon is told and every
+    // other entry (Desktop, terminal commands, fen) starts sessions there.
+    // adopt: the daemon already has it; only this panel follows.
+    private func switchService(context: String?, chosen: Bool = false, adopt: Bool = false) {
         let target = context?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if chosen { serviceChosenAt = Date() }
         fenbaseDataGeneration += 1
         sessionReadRevision += 1
         fenbaseInstallPollScheduled = false
@@ -2087,6 +2108,10 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         loadingRuntimes = false
         tailnetLoginUntil = nil; tailnetAuthURL = nil; openedTailnetURL = ""
         if target.isEmpty {
+            pendingServiceContext = nil
+            if chosen, fenbaseEnabled {
+                control.call("fenbase.select", ["name": ""]) { [weak self] _ in self?.lastState = nil }
+            }
             activeServiceContext = nil
             lastSessionsData = nil
             lastState = nil
@@ -2110,8 +2135,12 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
             switchService(context: nil)
             return
         }
-        control.call("fenbase.use", ["name": target]) { [weak self] result in
-            guard let self, self.fenbaseDataGeneration == switchGeneration else { return }
+        pendingServiceContext = target
+        let useParams: [String:Any] = adopt ? [:] : ["name": target]
+        control.call(adopt ? "fenbase.status" : "fenbase.use", useParams) { [weak self] result in
+            guard let self else { return }
+            if self.pendingServiceContext == target { self.pendingServiceContext = nil }
+            guard self.fenbaseDataGeneration == switchGeneration else { return }
             guard self.fenbaseEnabled else {
                 self.switchService(context: nil)
                 return
@@ -2209,7 +2238,7 @@ final class Companion: NSObject, NSApplicationDelegate, WKScriptMessageHandler, 
         if action.hasPrefix("developer-fenbase:"), let data = String(action.dropFirst("developer-fenbase:".count)).data(using: .utf8),
            let request = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any] { developerFenbase(request); return }
         if action.hasPrefix("service-switch:"), let data = String(action.dropFirst("service-switch:".count)).data(using: .utf8),
-           let request = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any] { switchService(context: request["context"] as? String); return }
+           let request = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any] { switchService(context: request["context"] as? String, chosen: true); return }
         if action == "service-fenbase-status" { loadFenbaseContexts(); return }
         if action == "service-fenbase-refresh" { loadFenbaseAll(); return }
         if action.hasPrefix("archive-") { archiveAction(action); return }

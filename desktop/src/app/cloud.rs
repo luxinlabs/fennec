@@ -55,7 +55,10 @@ impl FennecWindow {
                             Ok(listing) => (Ok(listing), true),
                             Err(err)
                                 if request_context.is_some()
-                                    && crate::control::fault_code(&err) == "fenbase_disabled" =>
+                                    && matches!(
+                                        crate::control::fault_code(&err),
+                                        "fenbase_disabled" | "service_changed" | "runtime_mismatch"
+                                    ) =>
                             {
                                 (Err(err), false)
                             }
@@ -92,6 +95,33 @@ impl FennecWindow {
                     false
                 };
                 let mut next = None;
+                // FEN-1380: the daemon answers a wait that names no backend
+                // with the selected service while that is a Fenbase context
+                // (chosen here, in the menu bar or by `fen`). Follow it; the
+                // loop started for that context takes over.
+                let service = match &result {
+                    Ok(listing) if fenbase_context.is_none() => listing["service"]
+                        .as_str()
+                        .and_then(|service| service.strip_prefix("fenbase:"))
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                    _ => None,
+                };
+                if let Some(name) = service {
+                    if this
+                        .update_in(cx, |this, window, cx| {
+                            if this.fenbase_active_context().is_none() {
+                                this.developer.fenbase_on = Some(true);
+                                this.switch_fenbase_context(Some(name), window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    continue;
+                }
                 match result {
                     Ok(mut listing) if listing["loaded"] == true => {
                         if let Some(object) = listing.as_object_mut() {
@@ -128,21 +158,19 @@ impl FennecWindow {
                         });
                         break;
                     }
+                    // FEN-1380: the selected service is no longer this
+                    // context (Fennec, or another context). Go back to the
+                    // wait that names no backend; it says which one it is.
                     Err(error)
                         if fenbase_context.is_some()
-                            && crate::control::fault_code(&error) == "runtime_mismatch" =>
+                            && matches!(crate::control::fault_code(&error), "runtime_mismatch" | "service_changed") =>
                     {
                         if this
                             .update_in(cx, |this, window, cx| {
-                                if generation != this.cloud_generation
-                                    || this.fenbase_active_context() != fenbase_context.as_deref()
-                                {
+                                if this.fenbase_active_context() != fenbase_context.as_deref() {
                                     return;
                                 }
-                                this.drop_fenbase_listing(window, cx);
-                                if this.developer.open {
-                                    this.load_fenbase(window, cx);
-                                }
+                                this.switch_fenbase_context(None, window, cx);
                             })
                             .is_err()
                         {
@@ -692,6 +720,7 @@ fn sessions_wait_params(fenbase_context: Option<&str>, since: &str, wait_ms: u64
         Some(context) => json!({
             "backend": "fenbase",
             "expected_runtime_id": format!("fenbase:{context}"),
+            "service": true,
             "since": since,
             "wait_ms": wait_ms,
         }),
@@ -820,6 +849,7 @@ mod attach_error_tests {
             json!({
                 "backend": "fenbase",
                 "expected_runtime_id": "fenbase:fenbase-dev",
+                "service": true,
                 "since": "s1",
                 "wait_ms": 20_000
             })

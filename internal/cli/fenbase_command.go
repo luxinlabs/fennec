@@ -37,6 +37,7 @@ const fenbaseContextHelp = `Fenbase contexts (like kubectl contexts)
   fen fenbase context list [--json]          * marks the current context
   fen fenbase context current [--check]      print the current context; --check connects
   fen fenbase context use NAME
+  fen fenbase context use --fennec           send new sessions back to Fennec (contexts stay saved)
   fen fenbase context rename NAME NEW-NAME
   fen fenbase context delete NAME            same as fen fenbase logout NAME
   fen fenbase logout NAME                    forget a context and its password (fen logout signs out of Runta)
@@ -226,7 +227,10 @@ func fenContextCommand(arguments []string, output io.Writer) error {
 		return verifyErr
 	case "use", "use-context":
 		if len(rest) != 1 {
-			return errors.New("usage: fen fenbase context use NAME")
+			return errors.New("usage: fen fenbase context use NAME | --fennec")
+		}
+		if rest[0] == "--fennec" {
+			return changed("New sessions start on Fennec.", fenbaselink.SelectFennec(home))
 		}
 		return changed(fmt.Sprintf("Switched to Fenbase context %q.", rest[0]), fenbaselink.Use(home, rest[0]))
 	case "rename":
@@ -397,7 +401,7 @@ func fenbaseDispatch(arguments []string, output io.Writer) (bool, error) {
 	explicitAttach := arguments[0] == "attach" && fenbaseAttachWanted("", arguments[1:])
 	explicitSessions := arguments[0] == "sessions" && fenbaseAttachWanted("", arguments[1:])
 	if !hidden && !explicitAttach && !explicitSessions {
-		return false, nil
+		return fenbaseServiceDispatch(arguments, output)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !fenbaseCLIEnabled(home) {
@@ -458,4 +462,61 @@ func fenbaseListCommand(arguments []string, output io.Writer) error {
 		args = append(args, "--insecure-loopback")
 	}
 	return fenCallCommand(args, strings.NewReader(""), output)
+}
+
+// fenbaseServiceDispatch gives fen sessions and fen attach the selected
+// service as their default (FEN-1380): with a Fenbase context selected, the
+// list is that server's, and an ID it knows attaches there. Sessions still
+// running on Fennec keep attaching as before. Nothing but settings.json is
+// read while the developer switch is off.
+func fenbaseServiceDispatch(arguments []string, output io.Writer) (bool, error) {
+	if arguments[0] != "sessions" && (arguments[0] != "attach" || len(arguments) != 2) {
+		return false, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false, nil
+	}
+	name := fenbaseServiceContext(home)
+	if name == "" {
+		return false, nil
+	}
+	if arguments[0] == "sessions" {
+		return true, fenbaseListCommand(append([]string{"--context", name}, arguments[1:]...), output)
+	}
+	if !fenbaseServiceHasSession(name, arguments[1]) {
+		return false, nil
+	}
+	return true, fenbaseAttach([]string{"--context", name, arguments[1]}, os.Stdin, output)
+}
+
+// fenbaseServiceHasSession asks the running daemon, which already holds the
+// connection; without it the ordinary attach answers.
+func fenbaseServiceHasSession(name, id string) bool {
+	canonical, err := canonicalFenbaseSessionID(id)
+	if err != nil {
+		return false
+	}
+	socket, err := controlSocket()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var listing struct {
+		Terminals []struct {
+			ID string `json:"id"`
+		} `json:"terminals"`
+	}
+	params := map[string]string{"backend": "fenbase", "expected_runtime_id": fenbaseRuntimePrefix + name}
+	if (control.Client{Socket: socket}).Call(ctx, "sessions.list", params, &listing) != nil {
+		return false
+	}
+	want := normalizeFenbaseSessionID(canonical)
+	for _, terminal := range listing.Terminals {
+		if normalizeFenbaseSessionID(terminal.ID) == want {
+			return true
+		}
+	}
+	return false
 }

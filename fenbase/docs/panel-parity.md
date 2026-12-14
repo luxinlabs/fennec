@@ -234,8 +234,9 @@ ordinary CLI-shim routing is introduced.
 - Decide client `/v1` migration and notification/push credential ownership.
   Local Mac security activity must not be silently replaced by server execution
   audit; a combined remote activity feed needs an explicit scope decision.
-- Decide whether plain `codex` and other terminal shims should follow the selected
-  service. This change only adds explicit Fenbase list commands.
+- Decided in FEN-1380: plain `codex` and other terminal commands, Desktop,
+  the menu bar and `fen` follow one selected service; see "The selected
+  service" in `docs/fenbase-connection.md`.
 
 Validation follows the project delivery policy: no feature-thread compilation
 or test suite gate. Regression coverage for metadata preservation is committed

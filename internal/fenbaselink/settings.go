@@ -57,8 +57,12 @@ type Context struct {
 // Config is the shared context file, like a kubeconfig. The CLI, the daemon,
 // Desktop and the menu bar all read and write this one file.
 type Config struct {
-	CurrentContext string    `json:"current-context"`
-	Contexts       []Context `json:"contexts"`
+	CurrentContext string `json:"current-context"`
+	// Selected is the service choice every client shares (FEN-1380): while
+	// true, new sessions start on the current context instead of Fennec.
+	// A saved context alone never selects Fenbase.
+	Selected bool      `json:"selected,omitempty"`
+	Contexts []Context `json:"contexts"`
 }
 
 type credentials struct {
@@ -247,7 +251,8 @@ func Login(home, raw, name string, insecureLoopback bool, origin string) (Contex
 	return saved, saveConfig(home, config)
 }
 
-// Use makes name the current context.
+// Use makes name the current context and selects it as the service for new
+// sessions: choosing a context is choosing where work goes.
 func Use(home, name string) error {
 	config, err := LoadConfig(home)
 	if err != nil {
@@ -257,7 +262,37 @@ func Use(home, name string) error {
 		return fmt.Errorf("no Fenbase context %q; run fen fenbase context list", name)
 	}
 	config.CurrentContext = name
+	config.Selected = true
 	return saveConfig(home, config)
+}
+
+// SelectFennec sends new sessions back to Fennec. The current context stays
+// saved, so its explicit commands (--context, fen fenbase ...) keep working.
+func SelectFennec(home string) error {
+	config, err := LoadConfig(home)
+	if err != nil {
+		return err
+	}
+	if !config.Selected {
+		return nil
+	}
+	config.Selected = false
+	return saveConfig(home, config)
+}
+
+// ServiceContext is the Fenbase context selected as the service for new
+// sessions, or "" for Fennec. It reads only the shared file: environment
+// overrides belong to one command, and the developer switch is the caller's
+// to check.
+func ServiceContext(home string) string {
+	config, err := LoadConfig(home)
+	if err != nil || !config.Selected {
+		return ""
+	}
+	if _, ok := config.Find(config.CurrentContext); !ok {
+		return ""
+	}
+	return config.CurrentContext
 }
 
 // Rename renames a context and its credentials, keeping it current if it was.
@@ -321,6 +356,7 @@ func Delete(home, name string) error {
 	config.Contexts = kept
 	if config.CurrentContext == name {
 		config.CurrentContext = ""
+		config.Selected = false
 	}
 	delete(stored.Passwords, name)
 	if err := saveConfig(home, config); err != nil {

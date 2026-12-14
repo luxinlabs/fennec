@@ -134,7 +134,10 @@ func (h *fenbaseControl) runLocalFenbase(ctx context.Context, runtimeID, id, age
 // startLocalFenbase runs the agent on this Mac and keeps its record on the
 // Fenbase server: the session's identity, state and conversation are there
 // for every client, while the process and its credentials stay here.
-func (h *fenbaseControl) startLocalFenbase(ctx context.Context, link *fenbaselink.Link, runtimeID, agent, model, project, message string) (any, error) {
+//
+// directory and arguments come from a terminal command started with Fenbase
+// selected (FEN-1380): the agent runs where it was typed, with its arguments.
+func (h *fenbaseControl) startLocalFenbase(ctx context.Context, link *fenbaselink.Link, runtimeID, agent, model, project, message, directory string, arguments []string) (any, error) {
 	if !launcher.Supported[agent] {
 		return nil, &control.Fault{Code: "not_supported", Message: "This agent does not support local CLI sessions"}
 	}
@@ -162,10 +165,13 @@ func (h *fenbaseControl) startLocalFenbase(ctx context.Context, link *fenbaselin
 		return nil, fenbaseFault("launch_failed", err)
 	}
 	id := created.ID
-	directory := fenbaseLocalDirectory(h.home, id)
-	if err = os.MkdirAll(directory, 0700); err != nil {
-		return nil, err
+	if info, statErr := os.Stat(directory); directory == "" || statErr != nil || !info.IsDir() {
+		directory = fenbaseLocalDirectory(h.home, id)
+		if err = os.MkdirAll(directory, 0700); err != nil {
+			return nil, err
+		}
 	}
+	launch = append(launch, arguments...)
 	if message != "" {
 		launch = append(launch, message)
 	}

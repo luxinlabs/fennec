@@ -83,6 +83,7 @@ func installFenbase(ctx context.Context, services *daemonServices, controller *c
 	controller.Additional["fenbase.status"] = h.status
 	controller.Additional["fenbase.connect"] = h.connect
 	controller.Additional["fenbase.use"] = h.use
+	controller.Additional["fenbase.select"] = h.selectService
 	controller.Additional["fenbase.logout"] = h.logout
 	controller.Additional["fenbase.reload"] = h.reloadHandler
 	controller.Additional["fenbase.call"] = h.call
@@ -330,10 +331,14 @@ type fenbaseContextRow struct {
 }
 
 type fenbaseSnapshot struct {
-	Configured bool                `json:"configured"`
-	Context    string              `json:"context,omitempty"`
-	Contexts   []fenbaseContextRow `json:"contexts"`
-	Status     *fenbaselink.Status `json:"status,omitempty"`
+	Configured bool   `json:"configured"`
+	Context    string `json:"context,omitempty"`
+	// Selected reports that new sessions start on Context instead of Fennec:
+	// the one service choice Desktop, the menu bar, the terminal commands
+	// and fen share (FEN-1380).
+	Selected bool                `json:"selected"`
+	Contexts []fenbaseContextRow `json:"contexts"`
+	Status   *fenbaselink.Status `json:"status,omitempty"`
 	// Hosting reports whether Runta can create a hosted Fenbase server.
 	Hosting string `json:"hosting"`
 }
@@ -345,6 +350,7 @@ func (h *fenbaseControl) snapshot() fenbaseSnapshot {
 	}
 	if config, err := fenbaselink.LoadConfig(h.home); err == nil {
 		snapshot.Context = config.CurrentContext
+		snapshot.Selected = fenbaselink.ServiceContext(h.home) != ""
 		for _, item := range config.Contexts {
 			snapshot.Contexts = append(snapshot.Contexts, fenbaseContextRow{Name: item.Name, Server: item.Server, Current: item.Name == config.CurrentContext})
 		}
@@ -438,6 +444,42 @@ func (h *fenbaseControl) use(_ context.Context, raw json.RawMessage) (any, error
 	}
 	h.reload()
 	return h.snapshot(), nil
+}
+
+// selectService is the service switch every client shares: a context name
+// sends new sessions to that Fenbase server, an empty name back to Fennec.
+// Running sessions stay where they are.
+func (h *fenbaseControl) selectService(ctx context.Context, raw json.RawMessage) (any, error) {
+	if !h.isEnabled() {
+		return nil, fenbaseDisabledFault()
+	}
+	var params struct {
+		Name string `json:"name"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &params) != nil {
+		return nil, &control.Fault{Code: "invalid_params", Message: "name must be a string"}
+	}
+	if params.Name != "" {
+		return h.use(ctx, raw)
+	}
+	if err := fenbaselink.SelectFennec(h.home); err != nil {
+		return nil, &control.Fault{Code: "invalid_params", Message: err.Error()}
+	}
+	// The connection is kept; only waiting session lists must look again.
+	h.mu.Lock()
+	h.stamp = fenbaselink.Stamp(h.home)
+	h.mu.Unlock()
+	h.notifyChanged()
+	return h.snapshot(), nil
+}
+
+// serviceContext is the Fenbase context new sessions go to, or "" for Fennec
+// (also while the developer switch is off).
+func (h *fenbaseControl) serviceContext() string {
+	if !h.isEnabled() {
+		return ""
+	}
+	return fenbaselink.ServiceContext(h.home)
 }
 
 // logout forgets a context and its password; without a name, the current one.

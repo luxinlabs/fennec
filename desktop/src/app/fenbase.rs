@@ -28,9 +28,19 @@ pub(crate) struct Fenbase {
     pub(crate) error: Option<String>,
 }
 
+/// FEN-1380: the Fenbase context a `fenbase.*` status reply names as the
+/// service for new sessions; None is Fennec. The daemon keeps this one choice
+/// for Desktop, the menu bar, the terminal commands and `fen`.
+fn selected_service(status: &Value) -> Option<String> {
+    if status["selected"] != true {
+        return None;
+    }
+    status["context"].as_str().filter(|name| !name.is_empty()).map(str::to_owned)
+}
+
 impl FennecWindow {
     /// FEN-1363: returns the active Fenbase context only when the developer
-    /// switch is on and the user explicitly selected a Fenbase context.
+    /// switch is on and a Fenbase context is the selected service.
     pub(super) fn fenbase_active_context(&self) -> Option<&str> {
         if self.developer.fenbase_on == Some(true) {
             self.fenbase.active_context.as_deref()
@@ -41,7 +51,9 @@ impl FennecWindow {
 
     /// FEN-1363: switches Desktop's Sessions backend between Fennec (`None`)
     /// and a saved Fenbase context (`Some(name)`), clearing stale views and
-    /// immediately restarting `follow_cloud`.
+    /// immediately restarting `follow_cloud`. FEN-1380: this only follows
+    /// the daemon's selected service; choosing one is `fenbase.use` /
+    /// `fenbase.select`.
     pub(super) fn switch_fenbase_context(
         &mut self,
         context: Option<String>,
@@ -86,15 +98,9 @@ impl FennecWindow {
                     // The switch went off since it was read; nothing to show.
                     Ok(_) if this.developer.fenbase_on != Some(true) => {}
                     Ok(status) => {
-                        let missing = this.fenbase.active_context.as_deref().is_some_and(|active| {
-                            !status["contexts"]
-                                .as_array()
-                                .is_some_and(|list| list.iter().any(|item| item["name"].as_str() == Some(active)))
-                        });
+                        let service = selected_service(&status);
                         this.fenbase.status = Some(status);
-                        if missing {
-                            this.switch_fenbase_context(None, window, cx);
-                        }
+                        this.switch_fenbase_context(service, window, cx);
                     }
                     Err(error) if crate::control::fault_code(&error) == "fenbase_disabled" => {
                         this.fenbase_went_off(window, cx)
@@ -140,8 +146,10 @@ impl FennecWindow {
                         for input in &this.fenbase.inputs {
                             input.update(cx, |s, cx| s.set_value("", window, cx));
                         }
-                        if next.is_some() {
-                            this.switch_fenbase_context(next, window, cx);
+                        // Connecting chooses that server, as it did before
+                        // the choice was shared.
+                        if let Some(name) = next {
+                            this.fenbase_action("fenbase.use", json!({ "name": name }), window, cx);
                         }
                     }
                     Err(error) if crate::control::fault_code(&error) == "fenbase_disabled" => {
@@ -160,13 +168,13 @@ impl FennecWindow {
         }));
     }
 
-    /// Runs a context action (`fenbase.use` or `fenbase.logout`) and shows
-    /// the daemon's new status.
+    /// Runs a context action (`fenbase.use`, `fenbase.select` or
+    /// `fenbase.logout`) and follows the service the daemon's new status
+    /// names.
     fn fenbase_action(
         &mut self,
         method: &'static str,
         params: Value,
-        activate: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -184,17 +192,9 @@ impl FennecWindow {
                 if this.developer.fenbase_on != Some(true) || !this.developer.open { return; }
                 match result {
                     Ok(status) => {
-                        let missing = this.fenbase.active_context.as_deref().is_some_and(|active| {
-                            !status["contexts"]
-                                .as_array()
-                                .is_some_and(|list| list.iter().any(|item| item["name"].as_str() == Some(active)))
-                        });
+                        let service = selected_service(&status);
                         this.fenbase.status = Some(status);
-                        if let Some(target) = activate {
-                            this.switch_fenbase_context(Some(target), window, cx);
-                        } else if missing {
-                            this.switch_fenbase_context(None, window, cx);
-                        }
+                        this.switch_fenbase_context(service, window, cx);
                     }
                     Err(error) if crate::control::fault_code(&error) == "fenbase_disabled" => {
                         this.fenbase_went_off(window, cx)
@@ -267,7 +267,7 @@ impl FennecWindow {
                     secondary_button("fenbase-use-default", t("fenbase_use"), false)
                         .opacity(if busy { 0.55 } else { 1.0 })
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.switch_fenbase_context(None, window, cx)
+                            this.fenbase_action("fenbase.select", json!({ "name": "" }), window, cx)
                         })),
                 )
             });
@@ -304,7 +304,6 @@ impl FennecWindow {
                                     this.fenbase_action(
                                         "fenbase.use",
                                         json!({ "name": target }),
-                                        Some(target.clone()),
                                         window,
                                         cx,
                                     )
@@ -315,7 +314,7 @@ impl FennecWindow {
                         secondary_button(("fenbase-logout", index), t("fenbase_logout"), false)
                             .opacity(if busy { 0.55 } else { 1.0 })
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.fenbase_action("fenbase.logout", json!({}), None, window, cx)
+                                this.fenbase_action("fenbase.logout", json!({}), window, cx)
                             })),
                     )
                     .into_any_element()
@@ -327,7 +326,6 @@ impl FennecWindow {
                         this.fenbase_action(
                             "fenbase.use",
                             json!({ "name": target }),
-                            Some(target.clone()),
                             window,
                             cx,
                         )

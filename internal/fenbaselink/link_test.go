@@ -222,3 +222,38 @@ func TestSelectedRejectsMalformedConfig(t *testing.T) {
 		t.Fatal("malformed config selected Fenbase")
 	}
 }
+
+// FEN-1380: one persisted service choice. A saved or current context alone
+// never selects Fenbase; choosing a context does, and Fennec can be chosen
+// back without forgetting the context.
+func TestServiceSelectionIsExplicitAndPersisted(t *testing.T) {
+	home := isolate(t)
+	if _, err := Login(home, "fennec://alice:pw@fenbase.example/demo", "dev", false, "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServiceContext(home); got != "" {
+		t.Fatalf("login alone selected %q", got)
+	}
+	if err := Use(home, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ServiceContext(home); got != "dev" {
+		t.Fatalf("service after use = %q", got)
+	}
+	if err := SelectFennec(home); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfig(home)
+	if err != nil || config.CurrentContext != "dev" || config.Selected || ServiceContext(home) != "" {
+		t.Fatalf("after selecting Fennec: %+v, %v", config, err)
+	}
+	if err := Use(home, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(home, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if config, err := LoadConfig(home); err != nil || config.Selected || ServiceContext(home) != "" {
+		t.Fatalf("after deleting the selected context: %+v, %v", config, err)
+	}
+}

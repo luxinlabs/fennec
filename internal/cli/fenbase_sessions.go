@@ -14,6 +14,7 @@ import (
 	cloudruntime "fennec/internal/runtime"
 	"fennec/internal/sessionid"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -392,6 +393,7 @@ func (h *fenbaseControl) waitSessions(ctx context.Context, raw json.RawMessage) 
 		ExpectedRuntimeID string `json:"expected_runtime_id"`
 		Since             string `json:"since"`
 		WaitMS            int    `json:"wait_ms"`
+		Service           bool   `json:"service"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &params) != nil || params.WaitMS < 0 {
 		return nil, true, &control.Fault{Code: "invalid_params", Message: "Invalid session wait"}
@@ -414,6 +416,11 @@ func (h *fenbaseControl) waitSessions(ctx context.Context, raw json.RawMessage) 
 	for {
 		if !h.isEnabled() {
 			return nil, true, fenbaseDisabledFault()
+		}
+		// FEN-1380: a window that follows the selected service (service:
+		// true) is told when that stops being Fenbase, so it switches too.
+		if params.Service && h.serviceContext() == "" {
+			return nil, true, &control.Fault{Code: "service_changed", Message: "Fenbase is not the selected service"}
 		}
 		link, runtimeID, runCtx, ok := h.activeSessionLink()
 		if !ok {
@@ -621,6 +628,10 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 		Model             string `json:"model"`
 		Project           string `json:"project"`
 		Message           string `json:"message"`
+		// FEN-1380: a terminal command (codex, claude, ...) started with
+		// Fenbase selected carries where it was typed and its arguments.
+		Directory string   `json:"directory"`
+		Arguments []string `json:"arguments"`
 	}
 	if json.Unmarshal(raw, &params) != nil {
 		return nil, true, &control.Fault{Code: "invalid_params", Message: "Invalid session"}
@@ -631,6 +642,9 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 	}
 	if !targetsFenbase {
 		return nil, false, nil
+	}
+	if params.Directory != "" && !filepath.IsAbs(params.Directory) || len(params.Arguments) > 256 {
+		return nil, true, &control.Fault{Code: "invalid_params", Message: "Invalid session"}
 	}
 	if !h.isEnabled() {
 		return nil, true, fenbaseDisabledFault()
@@ -662,8 +676,13 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 		return nil, true, err
 	}
 	if preferences[agent].Location == "local" {
-		result, err := h.startLocalFenbase(ctx, link, runtimeID, agent, model, project, message)
+		result, err := h.startLocalFenbase(ctx, link, runtimeID, agent, model, project, message, params.Directory, params.Arguments)
 		return result, true, err
+	}
+	// A session on the server has no command line: a lone prompt becomes
+	// its first message, options stay with the server's agent defaults.
+	if message == "" && len(params.Arguments) == 1 && !strings.HasPrefix(params.Arguments[0], "-") && len(params.Arguments[0]) <= 16000 {
+		message = strings.TrimSpace(params.Arguments[0])
 	}
 	message, err := fenbaseProjectIntro(ctx, link, project, message)
 	if err != nil {
@@ -713,6 +732,7 @@ func (h *fenbaseControl) startSession(ctx context.Context, raw json.RawMessage) 
 	return map[string]string{
 		"session_id": normalizeFenbaseSessionID(created.ID),
 		"runtime_id": runtimeID,
+		"location":   "cloud",
 	}, true, nil
 }
 

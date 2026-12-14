@@ -209,6 +209,14 @@ func installSessionsWait(s *daemonServices, c *controlplane.Controller) {
 			value, _, err := fb.waitSessions(ctx, raw)
 			return value, err
 		}
+		// FEN-1380: while a Fenbase context is the selected service, a wait
+		// that names no backend says so instead of listing the cloud
+		// computer, so every window follows the one choice. Nothing here
+		// runs while the developer switch is off.
+		fb := s.activeFenbase()
+		if service := fb.serviceContext(); service != "" {
+			return map[string]any{"terminals": []any{}, "service": fenbaseRuntimePrefix + service, "stamp": ""}, nil
+		}
 		s.mu.Lock()
 		channel, ready := s.channel, s.brokerReady
 		s.mu.Unlock()
@@ -228,7 +236,25 @@ func installSessionsWait(s *daemonServices, c *controlplane.Controller) {
 		if params.Since == "" {
 			wait = 0
 		}
-		stamp := service.waitListing(ctx, params.Since, wait)
+		waitCtx := ctx
+		if fb != nil {
+			// A change of the selected service ends the wait early.
+			held, release := context.WithCancel(ctx)
+			defer release()
+			changed := fb.changes()
+			go func() {
+				select {
+				case <-changed:
+					release()
+				case <-held.Done():
+				}
+			}()
+			waitCtx = held
+		}
+		stamp := service.waitListing(waitCtx, params.Since, wait)
+		if selected := fb.serviceContext(); selected != "" {
+			return map[string]any{"terminals": []any{}, "service": fenbaseRuntimePrefix + selected, "stamp": ""}, nil
+		}
 		var listing map[string]json.RawMessage
 		if err := json.Unmarshal(channel.cachedListing(false), &listing); err != nil {
 			return nil, err

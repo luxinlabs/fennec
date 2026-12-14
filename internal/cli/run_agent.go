@@ -33,6 +33,11 @@ func runAgentOriginal(arguments []string, original string) error {
 	if err != nil {
 		return err
 	}
+	// FEN-1380: with a Fenbase context selected as the service, the session
+	// this command would open on the Fennec cloud computer opens there.
+	if name := fenbaseServiceContext(home); name != "" {
+		return runAgentFenbase(home, name, arguments[0], directory, args, os.Stdin, os.Stdout)
+	}
 	background := !isTerminal(os.Stdin) || !isTerminal(os.Stdout)
 	if !background {
 		// First cloud launch of this agent from a terminal: ask before
