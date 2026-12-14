@@ -275,9 +275,10 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 	// Explicit native permission changes affect only Codex's inner sandbox.
 	// Fenbase's outer tenant sandbox remains authoritative, even in full access.
 	// Resume must not import the local computer's policy or filesystem roots.
-	var approval, sandbox json.RawMessage
+	var approval, sandbox, permissions json.RawMessage
 	if method == "thread/settings/update" {
 		approval = params["approvalPolicy"]
+		permissions = params["permissions"]
 		if raw := params["sandboxPolicy"]; len(raw) > 0 && string(raw) != "null" {
 			var policy map[string]json.RawMessage
 			if err := json.Unmarshal(raw, &policy); err != nil {
@@ -299,7 +300,7 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 	thread := attachment.host.remote
 	attachment.host.mu.Unlock()
 	switch method {
-	case "initialize", "initialized", "model/list", "modelProvider/list", "account/read", "account/rateLimits/read", "config/read", "configRequirements/read", "mcpServerStatus/list", "skills/list", "plugin/list", "experimentalFeature/list", "collaborationMode/list":
+	case "initialize", "initialized", "model/list", "modelProvider/list", "permissionProfile/list", "account/read", "account/rateLimits/read", "config/read", "configRequirements/read", "mcpServerStatus/list", "skills/list", "plugin/list", "experimentalFeature/list", "collaborationMode/list":
 	case "thread/resume", "thread/read", "thread/turns/list", "thread/items/list", "thread/name/set", "thread/settings/update", "turn/start", "turn/steer", "turn/interrupt", "thread/compact/start", "thread/unsubscribe":
 		var requested string
 		json.Unmarshal(params["threadId"], &requested)
@@ -327,8 +328,11 @@ func (attachment *nativeAttachment) validate(data json.RawMessage) ([]byte, erro
 		if len(sandbox) > 0 {
 			params["sandboxPolicy"] = sandbox
 		}
+		if len(permissions) > 0 {
+			params["permissions"] = permissions
+		}
 	}
-	if method == "config/read" {
+	if method == "config/read" || method == "permissionProfile/list" {
 		params["cwd"] = payload(attachment.host.server.Store.WorkPath(attachment.host.session.Workspace))
 	}
 	if method == "skills/list" {
