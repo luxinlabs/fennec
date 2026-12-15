@@ -68,6 +68,76 @@ func TestServicePreparesAndPublishesRealInstallationCopy(t *testing.T) {
 	}
 }
 
+func TestServiceCleansAutoUpdateStagingOnSuccessAndFailure(t *testing.T) {
+	t.Run("success removes staging without breaking swap", func(t *testing.T) {
+		r := newFullRelease(t)
+		installed := installedOutsideTemp(t, "0.2.100")
+		stagingDir := filepath.Join(filepath.Dir(installed), ".fennec-autoupdate")
+		svc := NewService(Config{
+			Bundle:       installed,
+			Current:      "0.2.100",
+			Arch:         "arm64",
+			Feed:         func() string { return r.URL + "/latest" },
+			HTTPClient:   r.Client(),
+			Transport:    r.Client().Transport,
+			VerifySigner: acceptSigner,
+			PrepareUpdate: func(ctx context.Context, source, dest string) (PreparedUpdate, error) {
+				ops := installation.SystemOperations()
+				ops.StopUI, ops.OpenUI = nil, nil
+				ops.Verify = func(context.Context, string) error { return nil }
+				ops.Copy = func(_ context.Context, source, dest string) error { return os.CopyFS(dest, os.DirFS(source)) }
+				prepared, err := installation.Prepare(ctx, source, dest, true, ops)
+				if err != nil {
+					return nil, err
+				}
+				return installationFixture{prepared}, nil
+			},
+		})
+		defer svc.closePrepared()
+		ctx := context.Background()
+		if snap := svc.Check(ctx, true); snap.State != "ready" {
+			t.Fatalf("check failed: %+v", snap)
+		}
+		if _, err := svc.Install(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := BundleVersion(installed); got != "0.2.200" {
+			t.Fatalf("published version = %q, want 0.2.200", got)
+		}
+		if _, err := os.Lstat(stagingDir); !os.IsNotExist(err) {
+			t.Fatalf("leftover %s after successful update: %v", stagingDir, err)
+		}
+	})
+
+	t.Run("prepare failure removes staging", func(t *testing.T) {
+		r := newFullRelease(t)
+		installed := installedOutsideTemp(t, "0.2.100")
+		stagingDir := filepath.Join(filepath.Dir(installed), ".fennec-autoupdate")
+		svc := NewService(Config{
+			Bundle:       installed,
+			Current:      "0.2.100",
+			Arch:         "arm64",
+			Feed:         func() string { return r.URL + "/latest" },
+			HTTPClient:   r.Client(),
+			Transport:    r.Client().Transport,
+			VerifySigner: acceptSigner,
+			PrepareUpdate: func(context.Context, string, string) (PreparedUpdate, error) {
+				return nil, errors.New("prepare failed")
+			},
+		})
+		defer svc.closePrepared()
+		if snap := svc.Check(context.Background(), true); snap.State != "error" {
+			t.Fatalf("expected error state, got %+v", snap)
+		}
+		if _, err := os.Lstat(stagingDir); !os.IsNotExist(err) {
+			t.Fatalf("leftover %s after prepare failure: %v", stagingDir, err)
+		}
+		if got := BundleVersion(installed); got != "0.2.100" {
+			t.Fatalf("installed version changed on failure: %q", got)
+		}
+	})
+}
+
 func (p *preparedFixture) Apply(context.Context) error {
 	p.applied++
 	if len(p.errs) > 0 {

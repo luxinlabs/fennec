@@ -247,7 +247,7 @@ func runUninstallWorker(path string) error {
 			if err := uninstall.RemoveLocalApps([]string{plan.Local.App}); err != nil {
 				return err
 			}
-			installation.PruneStagingForRemoval(filepath.Dir(plan.Local.App))
+			pruneUninstallStaging(append(append([]string{}, plan.Local.Apps...), plan.Local.App))
 			return nil
 		},
 	}
@@ -271,6 +271,24 @@ func runUninstallWorker(path string) error {
 		_ = os.RemoveAll(dir)
 	}
 	return nil
+}
+
+func pruneUninstallStaging(apps []string) {
+	seen := map[string]bool{}
+	for _, app := range apps {
+		if app == "" {
+			continue
+		}
+		parent := filepath.Dir(app)
+		if strings.HasPrefix(filepath.Base(parent), ".fennec-update-") {
+			parent = filepath.Dir(parent)
+		}
+		if seen[parent] {
+			continue
+		}
+		seen[parent] = true
+		installation.PruneStagingForRemoval(parent)
+	}
 }
 
 func stopUninstallProcesses(ctx context.Context, apps []string, exclude int) error {

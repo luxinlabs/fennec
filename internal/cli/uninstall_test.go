@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fennec/internal/control"
+	"fennec/internal/installation"
 	"fennec/internal/launcher"
 	"fennec/internal/uninstall"
 	"os"
@@ -203,5 +204,52 @@ func TestStandaloneUninstallFailsWhenLaunchAgentStopFails(t *testing.T) {
 	}
 	if _, err := os.Stat(daemonPlistPath); err != nil {
 		t.Fatalf("plist removed despite failed stop: %v", err)
+	}
+}
+
+func TestPruneUninstallStagingCleansAllAppParentsAndPreservesInUse(t *testing.T) {
+	root := t.TempDir()
+	sysApps := filepath.Join(root, "Applications")
+	userApps := filepath.Join(root, "UserApplications")
+	sysAutoUpdate := filepath.Join(sysApps, ".fennec-autoupdate")
+	sysEmptyUpdate := filepath.Join(sysApps, ".fennec-update-empty")
+	userAutoUpdate := filepath.Join(userApps, ".fennec-autoupdate")
+	otherApp := filepath.Join(sysApps, "Other.app")
+	inUseDir := filepath.Join(sysApps, ".fennec-update-inuse")
+	inUseExe := filepath.Join(inUseDir, "Fennec.app", "Contents/MacOS/fen")
+
+	for _, dir := range []string{
+		filepath.Join(sysAutoUpdate, "staged-payload"),
+		sysEmptyUpdate,
+		filepath.Join(userAutoUpdate, "staged-payload"),
+		otherApp,
+		filepath.Dir(inUseExe),
+	} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(inUseExe, []byte("mapped"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := installation.RunningExecutables
+	installation.RunningExecutables = func() []string { return []string{inUseExe} }
+	t.Cleanup(func() { installation.RunningExecutables = prev })
+
+	pruneUninstallStaging([]string{
+		filepath.Join(sysApps, ".fennec-update-old", "Fennec.app"),
+		filepath.Join(userApps, "Fennec.app"),
+	})
+
+	for _, gone := range []string{sysAutoUpdate, sysEmptyUpdate, userAutoUpdate} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s still present after uninstall staging prune", gone)
+		}
+	}
+	for _, kept := range []string{inUseDir, otherApp} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("%s was removed unexpectedly: %v", kept, err)
+		}
 	}
 }

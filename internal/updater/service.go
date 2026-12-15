@@ -421,9 +421,14 @@ func (s *Service) stageRelease(ctx context.Context, rel *Release, bundle, arch s
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err != nil && prepared != nil {
-		prepared.Close()
-		prepared = nil
+	if err != nil {
+		if prepared != nil {
+			prepared.Close()
+			prepared = nil
+		}
+		if staged != "" {
+			_ = os.RemoveAll(filepath.Dir(staged))
+		}
 	}
 	telemetry.Operation("update_download", started, err, metrics.fields(step))
 
@@ -517,8 +522,10 @@ func (s *Service) Install(ctx context.Context) (result Snapshot, installErr erro
 	if prepared == nil {
 		_ = os.RemoveAll(stagedApp)
 		if err := os.Rename(staged, stagedApp); err != nil {
+			_ = os.RemoveAll(filepath.Dir(staged))
 			s.mu.Lock()
 			s.installing = false
+			s.staged = ""
 			s.state = "error"
 			s.retryable = true
 			s.errText = "Staged update unavailable"
