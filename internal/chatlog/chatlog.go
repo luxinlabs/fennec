@@ -48,7 +48,14 @@ const (
 	MaxLine = 32 << 20
 	// How far back the first read looks. Only the lines it keeps are parsed.
 	InitialWindow = 16 << 20
-	pathTTL       = 10 * time.Second
+	// InitialMaxItems and InitialMaxBytes bound the first read (offset < 0)
+	// so a long session loads quickly over a paced mobile link instead of
+	// timing out. The returned offset still points at the end of the log so
+	// incremental reads continue from there.
+	InitialMaxItems = 400
+	InitialMaxBytes = 512 << 10
+	maxInitialScan  = 4 * InitialWindow
+	pathTTL         = 10 * time.Second
 )
 
 var (
@@ -155,7 +162,7 @@ func (r *Reader) path(address, sessionID string) (string, error) {
 		if terminal.Labels["fennec.request"] != "" {
 			identity = " " + ShellQuote(sessionID) + " " + ShellQuote(address)
 		}
-		fmt.Fprintf(&script, `c=$(readlink /proc/%s/cwd); "$HOME/.local/fennec/bin/fennec-terminal" agy-transcript "$c"%s 2>/dev/null | sed -n 's|^/|agy /|p'; `, p, identity)
+		fmt.Fprintf(&script, `c=$(readlink /proc/%s/cwd 2>/dev/null); out=$("$HOME/.local/fennec/bin/fennec-terminal" agy-transcript "$c"%s 2>/dev/null); [ -n "$out" ] || out=$("$HOME/.local/fennec/bin/fennec-terminal" agy-transcript %s%s 2>/dev/null); printf '%%s\n' "$out" | sed -n 's|^/|agy /|p'; `, p, identity, ShellQuote(terminal.Cwd), identity)
 	}
 	if terminal.Labels["fennec.agent"] == "cursor" {
 		// Cursor CLI's data folder is CURSOR_DATA_DIR (set on a process of
@@ -348,8 +355,41 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 			}
 		}
 	}
+	if offset < 0 {
+		items = trimInitialItems(items)
+	}
 	result, err := json.Marshal(map[string]any{"items": items, "offset": position, "reset": offset < 0, "path": path, "version": transcript.Version})
 	return string(result), err
+}
+
+// trimInitialItems bounds an initial tail read (offset < 0) to the newest
+// InitialMaxItems items and roughly InitialMaxBytes of JSON payload, always
+// keeping at least the newest item so a single long reply is never hidden.
+func trimInitialItems(items []transcript.Item) []transcript.Item {
+	if len(items) == 0 {
+		return items
+	}
+	if len(items) > InitialMaxItems {
+		items = items[len(items)-InitialMaxItems:]
+	}
+	budget := InitialMaxBytes
+	used := 0
+	keepFrom := len(items)
+	for i := len(items) - 1; i >= 0; i-- {
+		size := 96 + len(items[i].Text) + len(items[i].Tool) + len(items[i].Reason)
+		for _, img := range items[i].Images {
+			size += len(img) + 4
+		}
+		if keepFrom < len(items) && used+size > budget {
+			break
+		}
+		used += size
+		keepFrom = i
+	}
+	if keepFrom > 0 {
+		return items[keepFrom:]
+	}
+	return items
 }
 
 // keepLines is an awk program (options go before it) that prints
@@ -357,7 +397,7 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 // began, then "@end <bytes> <last line length>". Tool results that carry a
 // message sent mid-turn are kept. skip=1 drops the first line,
 // which a read from the middle of the log starts inside.
-const keepLines = `'{ n = length($0) + 1; if (!(NR == 1 && skip) && ($0 !~ /"type":"tool_result"|"role":"toolResult"|"type":"function_call_output"|"type":"custom_tool_call_output"|"type":"tool.result"|"type":"llm.tools_snapshot"|"type":"tool_select.initialized"|"type":"profile.bind"/ || index($0, "The user sent a new message while you were working"))) printf "%d %s\n", off, $0; off += n; last = n } END { printf "@end %d %d\n", off, last }'`
+const keepLines = `'{ n = length($0) + 1; if (!(NR == 1 && skip) && ($0 !~ /"type":"tool_result"|"role":"toolResult"|"type":"function_call_output"|"type":"custom_tool_call_output"|"type":"tool.result"|"type":"llm.tools_snapshot"|"type":"tool_select.initialized"|"type":"profile.bind"|"type":"GENERIC"/ || index($0, "The user sent a new message while you were working"))) printf "%d %s\n", off, $0; off += n; last = n } END { printf "@end %d %d\n", off, last }'`
 
 // ParseKeptLines reads keepLines' output after a "<size> <start>" header and
 // returns the items and the offset to read from next. A last line without a

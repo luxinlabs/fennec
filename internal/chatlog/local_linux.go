@@ -224,12 +224,28 @@ func resolveLocalTranscript(procRoot, home, agent, terminalCwd string, pids []in
 			return dir + "/agents/main/wire.jsonl"
 		}
 	case "agy":
-		cwd := procCwd(procRoot, deepest)
-		if logPath, err := agylog.Transcript(home, cwd); err == nil {
-			logPath = strings.TrimSpace(logPath)
-			if strings.HasPrefix(logPath, "/") && !strings.Contains(logPath, "..") && strings.HasSuffix(logPath, "/.system_generated/logs/transcript_full.jsonl") {
+		tried := map[string]bool{}
+		tryCwd := func(cwd string) string {
+			cwd = strings.TrimSpace(cwd)
+			if cwd == "" || tried[cwd] {
+				return ""
+			}
+			tried[cwd] = true
+			if logPath, err := agylog.Transcript(home, cwd); err == nil {
+				logPath = strings.TrimSpace(logPath)
+				if strings.HasPrefix(logPath, "/") && !strings.Contains(logPath, "..") && strings.HasSuffix(logPath, "/.system_generated/logs/transcript_full.jsonl") {
+					return logPath
+				}
+			}
+			return ""
+		}
+		for i := len(pids) - 1; i >= 0; i-- {
+			if logPath := tryCwd(procCwd(procRoot, pids[i])); logPath != "" {
 				return logPath
 			}
+		}
+		if logPath := tryCwd(terminalCwd); logPath != "" {
+			return logPath
 		}
 	case "cursor":
 		d := ""
@@ -353,6 +369,7 @@ var (
 		[]byte(`"type":"llm.tools_snapshot"`),
 		[]byte(`"type":"tool_select.initialized"`),
 		[]byte(`"type":"profile.bind"`),
+		[]byte(`"type":"GENERIC"`),
 	}
 	midTurnUserMessageMark = []byte("The user sent a new message while you were working")
 )
@@ -403,14 +420,67 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 		}
 	}
 
-	if start > 0 {
-		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			f.Close()
-			r.forget(address, sessionID)
-			return "", err
+	items, consumed, retryMaxLine, err := readLocalWindow(f, start, available, skipFirst, offset, size, limit)
+	if err != nil {
+		f.Close()
+		r.forget(address, sessionID)
+		return "", err
+	}
+	if retryMaxLine {
+		f.Close()
+		return localReadLimit(r, address, sessionID, path, offset, MaxLine)
+	}
+	endPosition := start + consumed
+	// If an initial tail window contained only tool outputs or a single
+	// oversized line, look further back so a long session never opens blank.
+	if offset < 0 && len(items) == 0 && start > 0 {
+		minStart := size - maxInitialScan
+		if minStart < 0 {
+			minStart = 0
+		}
+		windowEnd := start
+		for windowEnd > minStart && len(items) == 0 {
+			windowStart := windowEnd - InitialWindow
+			if windowStart < minStart {
+				windowStart = minStart
+			}
+			prevItems, _, _, scanErr := readLocalWindow(f, windowStart, windowEnd-windowStart, windowStart > 0, -1, size, limit)
+			if scanErr != nil {
+				break
+			}
+			if len(prevItems) > 0 {
+				items = prevItems
+				break
+			}
+			windowEnd = windowStart
 		}
 	}
+	f.Close()
 
+	if r.LazyImages {
+		for i := range items {
+			for j := range items[i].Images {
+				items[i].Images[j] = ImageRef(path, items[i].ID, j)
+			}
+		}
+	}
+	if offset < 0 {
+		items = trimInitialItems(items)
+	}
+	result, err := json.Marshal(map[string]any{
+		"items":   items,
+		"offset":  endPosition,
+		"reset":   offset < 0,
+		"path":    path,
+		"version": transcript.Version,
+	})
+	return string(result), err
+}
+
+func readLocalWindow(f *os.File, start, available int64, skipFirst bool, offset, size, limit int64) ([]transcript.Item, int64, bool, error) {
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, 0, false, err
+	}
 	items := []transcript.Item{}
 	reader := bufio.NewReaderSize(io.LimitReader(f, available), 64<<10)
 	var consumed int64
@@ -421,8 +491,7 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 			if rawLine[len(rawLine)-1] != '\n' {
 				if consumed == 0 && offset >= 0 {
 					if size-offset > limit && limit < MaxLine {
-						f.Close()
-						return localReadLimit(r, address, sessionID, path, offset, MaxLine)
+						return nil, 0, true, nil
 					}
 					if available >= limit && limit >= MaxLine {
 						consumed = available
@@ -441,23 +510,7 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 			break
 		}
 	}
-	f.Close()
-
-	if r.LazyImages {
-		for i := range items {
-			for j := range items[i].Images {
-				items[i].Images[j] = ImageRef(path, items[i].ID, j)
-			}
-		}
-	}
-	result, err := json.Marshal(map[string]any{
-		"items":   items,
-		"offset":  start + consumed,
-		"reset":   offset < 0,
-		"path":    path,
-		"version": transcript.Version,
-	})
-	return string(result), err
+	return items, consumed, false, nil
 }
 
 func localStatSize(path string) (int64, error) {

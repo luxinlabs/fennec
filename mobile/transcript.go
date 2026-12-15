@@ -1,7 +1,10 @@
 package fennecmobile
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 
@@ -52,9 +55,19 @@ func (s *Sessions) Transcript(address, sessionID string, offset int64) (out0 str
 	old := s.oldTerminal
 	s.mu.Unlock()
 	if !old {
-		raw, err := s.read(`exec "$HOME/.local/fennec/bin/fennec-terminal" transcript ` + address + " " + sessionID + " " + strconv.FormatInt(offset, 10) + " --lazy-images")
+		cmd := `"$HOME/.local/fennec/bin/fennec-terminal" transcript ` + address + " " + sessionID + " " + strconv.FormatInt(offset, 10) + " --lazy-images"
+		raw, err := s.read(`bash -o pipefail -c '` + cmd + ` | gzip -c'`)
 		if err == nil {
-			return strings.TrimSpace(string(raw)), nil
+			reader, gzErr := gzip.NewReader(bytes.NewReader(raw))
+			if gzErr != nil {
+				return "", gzErr
+			}
+			decoded, readErr := io.ReadAll(reader)
+			_ = reader.Close()
+			if readErr != nil {
+				return "", readErr
+			}
+			return strings.TrimSpace(string(decoded)), nil
 		}
 		if !strings.Contains(err.Error(), oldTerminal) {
 			return "", err

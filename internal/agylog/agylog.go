@@ -95,18 +95,25 @@ func newest(home, cwd string, identity ...string) (string, string, error) {
 		return "", "", err
 	}
 	defer db.Close()
-	rows, err := db.Query("SELECT conversation_id, title, workspace_uris, last_modified_time FROM conversation_summaries")
+	rows, hasParent, err := querySummaries(db)
 	if err != nil {
 		return "", "", err
 	}
 	defer rows.Close()
 	best, bestTitle, bestTime := "", "", time.Time{}
+	fallback, fallbackTitle, fallbackTime := "", "", time.Time{}
 	owned := 0
 	for rows.Next() {
 		var id string
-		var title, uris sql.NullString
+		var title, uris, parent sql.NullString
 		var last any
-		if rows.Scan(&id, &title, &uris, &last) != nil || !conversationID.MatchString(id) {
+		var scanErr error
+		if hasParent {
+			scanErr = rows.Scan(&id, &title, &uris, &last, &parent)
+		} else {
+			scanErr = rows.Scan(&id, &title, &uris, &last)
+		}
+		if scanErr != nil || !conversationID.MatchString(id) {
 			continue
 		}
 		var list []string
@@ -127,17 +134,41 @@ func newest(home, cwd string, identity ...string) (string, string, error) {
 				return "", "", fmt.Errorf("ambiguous agy conversation binding for session %s", identity[0])
 			}
 		}
-		if when := modified(last); matches && (best == "" || when.After(bestTime)) {
+		if !matches {
+			continue
+		}
+		when := modified(last)
+		// Subagent conversations share workspace_uris with their parent; prefer
+		// top-level conversations when no explicit session identity is bound.
+		if len(identity) == 0 && strings.TrimSpace(parent.String) != "" {
+			if fallback == "" || when.After(fallbackTime) {
+				fallback, fallbackTitle, fallbackTime = id, title.String, when
+			}
+			continue
+		}
+		if best == "" || when.After(bestTime) {
 			best, bestTitle, bestTime = id, title.String, when
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
+	if best == "" && fallback != "" {
+		best, bestTitle = fallback, fallbackTitle
+	}
 	if best == "" && len(identity) > 0 {
 		return "", "", fmt.Errorf("%w for session %s", ErrUnavailable, identity[0])
 	}
 	return best, strings.TrimSpace(bestTitle), nil
+}
+
+func querySummaries(db *sql.DB) (*sql.Rows, bool, error) {
+	rows, err := db.Query("SELECT conversation_id, title, workspace_uris, last_modified_time, parent_conversation_id FROM conversation_summaries")
+	if err == nil {
+		return rows, true, nil
+	}
+	rows, err = db.Query("SELECT conversation_id, title, workspace_uris, last_modified_time FROM conversation_summaries")
+	return rows, false, err
 }
 
 func openIndex(home string) (*sql.DB, error) {
@@ -155,20 +186,24 @@ func ownsTranscript(home, id string, identity []string) bool {
 		return false
 	}
 	defer file.Close()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4096), 8<<20)
-	for scanner.Scan() {
-		var step struct {
-			Type    string `json:"type"`
-			Content string `json:"content"`
+	reader := bufio.NewReaderSize(file, 64<<10)
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			var step struct {
+				Type    string `json:"type"`
+				Content string `json:"content"`
+			}
+			if json.Unmarshal(line, &step) == nil && step.Type == "USER_INPUT" {
+				if identity[0] != "" && strings.Contains(step.Content, identity[0]) {
+					return true
+				}
+				return len(identity) > 1 && identity[1] != "" && strings.Contains(step.Content, "/files/"+identity[1]+"/fennec-prompt-")
+			}
 		}
-		if json.Unmarshal(scanner.Bytes(), &step) != nil || step.Type != "USER_INPUT" {
-			continue
+		if readErr != nil {
+			break
 		}
-		if identity[0] != "" && strings.Contains(step.Content, identity[0]) {
-			return true
-		}
-		return len(identity) > 1 && identity[1] != "" && strings.Contains(step.Content, "/files/"+identity[1]+"/fennec-prompt-")
 	}
 	return false
 }

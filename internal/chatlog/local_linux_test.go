@@ -3,6 +3,7 @@
 package chatlog
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"fennec/internal/agylog"
 	"fennec/internal/transcript"
+	_ "modernc.org/sqlite"
 )
 
 func writeFakeProc(t testing.TB, procRoot string, pid, ppid int, comm string, env []string, cwd string, fds map[string]string) {
@@ -249,6 +252,167 @@ func TestLocalReaderUsesZeroShellCallsOnLinux(t *testing.T) {
 	resolved, err := r.path("t7", "abc-def")
 	if err != nil || resolved != filepath.Join(dir, "rollout-1.jsonl") {
 		t.Fatalf("local path resolution failed: %q %v", resolved, err)
+	}
+}
+
+func TestResolveLocalTranscriptAgyFallsBackFromChildCwd(t *testing.T) {
+	home := t.TempDir()
+	procRoot := t.TempDir()
+	workDir := filepath.Join(home, "workspace")
+	subDir := filepath.Join(home, "other-dir")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agyDir := agylog.Dir(home)
+	if err := os.MkdirAll(agyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(agyDir, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, workspace_uris TEXT, last_modified_time TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	convID := "44444444-aaaa-4bbb-8ccc-000000000001"
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, 'Long Agy', '', ?, '2026-12-15 11:00:00.000000+00:00')`, convID, fmt.Sprintf(`["file://%s"]`, workDir)); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(agyDir, "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(want), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// agy (pid 600) is in workDir, while its deepest child (pid 601) cd'd to subDir.
+	writeFakeProc(t, procRoot, 600, 1, "agy", nil, workDir, nil)
+	writeFakeProc(t, procRoot, 601, 600, "bash", nil, subDir, nil)
+	got := resolveLocalTranscript(procRoot, home, "agy", workDir, []int{600, 601})
+	if got != want {
+		t.Fatalf("agy child cwd fallback: got %q, want %q", got, want)
+	}
+
+	// Even if /proc/<pid>/cwd is unavailable for all pids, fall back to terminalCwd.
+	procRootMissing := t.TempDir()
+	got = resolveLocalTranscript(procRootMissing, home, "agy", workDir, []int{600, 601})
+	if got != want {
+		t.Fatalf("agy terminalCwd fallback: got %q, want %q", got, want)
+	}
+}
+
+func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript_full.jsonl")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1. Write 500 user+agent pairs plus GENERIC tool outputs so initial items > InitialMaxItems.
+	for i := 0; i < 260; i++ {
+		fmt.Fprintf(f, `{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:00:00Z","content":"<USER_REQUEST>\nQuestion %d\n</USER_REQUEST>"}`+"\n", i)
+		fmt.Fprintf(f, `{"type":"GENERIC","created_at":"2026-12-15T03:00:01Z","content":"%s"}`+"\n", strings.Repeat("tool-output-", 20))
+		fmt.Fprintf(f, `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T03:00:02Z","content":"Answer %d"}`+"\n", i)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r := Local()
+	raw, err := r.ReadPath("t1", "abc-def", path, -1)
+	if err != nil {
+		t.Fatalf("initial ReadPath failed: %v", err)
+	}
+	var chunk struct {
+		Items  []transcript.Item `json:"items"`
+		Offset int64             `json:"offset"`
+		Reset  bool              `json:"reset"`
+	}
+	if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if !chunk.Reset || len(chunk.Items) == 0 || len(chunk.Items) > InitialMaxItems {
+		t.Fatalf("unexpected initial chunk: reset=%v items=%d max=%d", chunk.Reset, len(chunk.Items), InitialMaxItems)
+	}
+	if chunk.Items[len(chunk.Items)-1].Kind != "end" || chunk.Items[len(chunk.Items)-2].Text != "Answer 259" {
+		t.Fatalf("expected newest items at tail, got last two: %+v", chunk.Items[len(chunk.Items)-2:])
+	}
+
+	// Incremental read after appending a new message continues seamlessly.
+	appendFile, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendFile.WriteString(`{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:05:00Z","content":"<USER_REQUEST>\nFollow-up\n</USER_REQUEST>"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = appendFile.Close()
+
+	incRaw, err := r.ReadPath("t1", "abc-def", path, chunk.Offset)
+	if err != nil {
+		t.Fatalf("incremental ReadPath failed: %v", err)
+	}
+	var inc struct {
+		Items  []transcript.Item `json:"items"`
+		Offset int64             `json:"offset"`
+		Reset  bool              `json:"reset"`
+	}
+	if err := json.Unmarshal([]byte(incRaw), &inc); err != nil {
+		t.Fatal(err)
+	}
+	if inc.Reset || len(inc.Items) != 1 || inc.Items[0].Text != "Follow-up" || inc.Offset <= chunk.Offset {
+		t.Fatalf("unexpected incremental chunk: %+v", inc)
+	}
+}
+
+func TestLocalReadInitialScansBackWhenTailIsOnlyGenericToolOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript_full.jsonl")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:00:00Z","content":"<USER_REQUEST>\nEarlier prompt\n</USER_REQUEST>"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Write >InitialWindow (17 MiB) of GENERIC tool output lines at the tail.
+	genericLine := `{"type":"GENERIC","content":"` + strings.Repeat("x", 64<<10) + "\"}\n"
+	for written := 0; written < int(InitialWindow)+(1<<20); written += len(genericLine) {
+		if _, err := f.WriteString(genericLine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileSize := info.Size()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := Local().ReadPath("t1", "abc-def", path, -1)
+	if err != nil {
+		t.Fatalf("ReadPath failed: %v", err)
+	}
+	var chunk struct {
+		Items  []transcript.Item `json:"items"`
+		Offset int64             `json:"offset"`
+		Reset  bool              `json:"reset"`
+	}
+	if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if !chunk.Reset || len(chunk.Items) != 1 || chunk.Items[0].Text != "Earlier prompt" {
+		t.Fatalf("expected earlier prompt when tail is only GENERIC, got %+v", chunk.Items)
+	}
+	if chunk.Offset != fileSize {
+		t.Fatalf("offset = %d, want live end %d", chunk.Offset, fileSize)
 	}
 }
 
