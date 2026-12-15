@@ -120,8 +120,9 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 	call := func(operation, session string, input any) (any, error) {
 		return server.dispatch(connection, Message{Version: 1, ID: "terminal-stream", Type: operation, Session: session, Workspace: connection.workspace, Data: payload(input)})
 	}
-	// The session's terminal, started when it is not running: a session that
-	// was stopped resumes its conversation, as attaching to it always did.
+	// Launch/resume may start a process. Attaching to an existing native
+	// terminal must never do so: Desktop retries an ended viewer before its
+	// next listing arrives, including after the agent's own /exit.
 	running := func(id string) (cloudruntime.LocalTerminal, *exec.Cmd, error) {
 		address := func() string {
 			server.mu.Lock()
@@ -243,7 +244,23 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
-		return running(reference.ID)
+		session, exists := server.Store.Snapshot().Sessions[reference.ID]
+		if !exists || session.Workspace != connection.workspace {
+			return cloudruntime.LocalTerminal{}, nil, cloudruntime.SessionReferenceError{Code: "session_unavailable", Message: "This session is no longer available."}
+		}
+		if _, err := server.authorize(connection, session.Workspace); err != nil {
+			return cloudruntime.LocalTerminal{}, nil, err
+		}
+		if !session.TerminalUI {
+			// Migrate an old protocol-only session to its native terminal.
+			return running(reference.ID)
+		}
+		terminal, err := server.sessionTerminal(ctx, session)
+		if err != nil {
+			return cloudruntime.LocalTerminal{}, nil, err
+		}
+		command, err := terminalAttachCommand(terminal.Address, session.ID)
+		return terminal, command, err
 	}
 	stop := func(_ context.Context, reference cloudruntime.LocalTerminal) (cloudruntime.LocalTerminal, error) {
 		if !sessionid.Valid(reference.ID) {
@@ -256,6 +273,59 @@ func (server *Server) serveTerminals(ctx context.Context, connection *peer, stre
 		return reference, nil
 	}
 	terminalstream.ServeWithOperations(ctx, stream, stream, start, attach, stop, operate)
+}
+
+// sessionTerminal resolves the most recent native instance, including one
+// that finished. LocalRuntime.Attach then replays it exactly as on Fennec;
+// session.start remains the explicit way to resume the saved conversation.
+func (server *Server) sessionTerminal(ctx context.Context, session Session) (cloudruntime.LocalTerminal, error) {
+	server.mu.Lock()
+	host := server.hosts[session.ID]
+	address := ""
+	if host != nil && host.terminal != nil {
+		address = host.terminal.address
+	}
+	server.mu.Unlock()
+	if address != "" {
+		raw, err := server.terminalCore.call(ctx, "terminal.get", map[string]any{"terminal": address})
+		if err != nil {
+			return cloudruntime.LocalTerminal{}, err
+		}
+		var terminal cloudruntime.LocalTerminal
+		if err := json.Unmarshal(raw, &terminal); err != nil {
+			return terminal, err
+		}
+		if terminal.Labels["fennec.session"] != session.ID || terminal.Labels["fennec.workspace"] != session.Workspace {
+			return terminal, errors.New("terminal identity does not match the session")
+		}
+		terminal.ID, terminal.Agent = session.ID, session.Harness
+		return terminal, nil
+	}
+	raw, err := server.terminalCore.call(ctx, "terminal.list", map[string]any{"all": true})
+	if err != nil {
+		return cloudruntime.LocalTerminal{}, err
+	}
+	var listing struct {
+		Terminals []struct {
+			cloudruntime.LocalTerminal
+			CreatedMS int64 `json:"created_ms"`
+		} `json:"terminals"`
+	}
+	if err := json.Unmarshal(raw, &listing); err != nil {
+		return cloudruntime.LocalTerminal{}, err
+	}
+	var terminal cloudruntime.LocalTerminal
+	var newest int64
+	for _, row := range listing.Terminals {
+		if row.Labels["fennec.session"] == session.ID && row.Labels["fennec.workspace"] == session.Workspace && row.CreatedMS >= newest {
+			terminal, newest = row.LocalTerminal, row.CreatedMS
+		}
+	}
+	if terminal.Address == "" {
+		return terminal, cloudruntime.SessionReferenceError{Code: "session_unavailable", Message: "This session's terminal is no longer available. Its saved conversation can be resumed."}
+	}
+	terminal.ID, terminal.Agent = session.ID, session.Harness
+	return terminal, nil
 }
 
 // terminalLaunchLabel marks an attach to a session whose launch operation the
