@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fennec/internal/control"
 	"fennec/internal/setup"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 type accountReconcileCounter struct{ Calls int }
@@ -57,4 +61,28 @@ func TestNativeLoginCompletionDoesNotRequireUI(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNativeLoginTimeoutAndCancel(t *testing.T) {
+	ctx, s := newHangingCloudServices(t)
+	req := json.RawMessage(`{"agent":"cursor","session_id":"able-acorn"}`)
+
+	opCtx, opCancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer opCancel()
+	_, err := s.nativeLogin(opCtx, req, "start", nil)
+	assertCloudTimeoutFault(t, "nativeLogin operate timeout", err)
+
+	cancelCtx, cancelReq := context.WithCancel(ctx)
+	cancelReq()
+	_, err = s.nativeLogin(cancelCtx, req, "start", nil)
+	var fault *control.Fault
+	if !errors.Is(err, context.Canceled) || errors.As(err, &fault) {
+		t.Fatalf("cancelled nativeLogin err = %v, want plain context.Canceled", err)
+	}
+
+	s.channel = &terminalChannel{ctx: ctx, pending: make(chan struct{})}
+	getCtx, getCancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer getCancel()
+	_, err = s.nativeLogin(getCtx, req, "start", nil)
+	assertCloudTimeoutFault(t, "nativeLogin channel.get timeout", err)
 }

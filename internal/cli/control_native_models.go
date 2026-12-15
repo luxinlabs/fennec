@@ -59,13 +59,27 @@ func (s *daemonServices) nativeModelOperation(ctx context.Context, raw json.RawM
 	return json.RawMessage(result), nil
 }
 
+func cloudDeadlineFault(ctx context.Context, err error) *control.Fault {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)) {
+		return &control.Fault{Code: "timeout", Message: "Cloud computer did not answer in time; try again", Retryable: true, Cause: err}
+	}
+	return nil
+}
+
+func cloudTimeoutFault(ctx context.Context, err error) error {
+	if fault := cloudDeadlineFault(ctx, err); fault != nil {
+		return fault
+	}
+	return err
+}
+
 // modelFault gives a failure of the cloud computer's model operation its
 // reason. A plain error would reach the person as the generic "control
 // operation failed"; a deadline expiry becomes a retryable timeout fault,
 // while a cancelled request stays as it is.
 func modelFault(ctx context.Context, err error) error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)) {
-		return &control.Fault{Code: "timeout", Message: "Cloud computer did not answer in time; try again", Retryable: true, Cause: err}
+	if fault := cloudDeadlineFault(ctx, err); fault != nil {
+		return fault
 	}
 	if ctx.Err() != nil {
 		return err

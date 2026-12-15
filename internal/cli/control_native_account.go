@@ -82,17 +82,17 @@ func (s *daemonServices) nativeAccount(ctx context.Context, raw json.RawMessage)
 	defer stop()
 	transport, err := channel.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if !transport.Supports("native_account") {
 		return nil, &control.Fault{Code: "not_ready", Message: "Cloud computer is updating", Retryable: true}
 	}
 	data, err := transport.Operate(ctx, cloudops.Operation{Kind: "native_account", NativeModel: &setup.NativeModelSelection{Agent: request.Agent}})
 	if err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	return json.RawMessage(data), nil
 }
@@ -136,7 +136,7 @@ func (s *daemonServices) nativeAccountLogout(ctx context.Context, raw json.RawMe
 	defer stop()
 	transport, err := channel.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if !transport.Supports("native_account_logout") {
 		return nil, &control.Fault{Code: "not_ready", Message: "Cloud computer is updating", Retryable: true}
@@ -146,10 +146,10 @@ func (s *daemonServices) nativeAccountLogout(ctx context.Context, raw json.RawMe
 		if message := cloudLogoutFault(err); message != "" {
 			return nil, &control.Fault{Code: "not_signed_in", Message: message}
 		}
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if user != "" && runtimeID != "" {
 		configDir := filepath.Join(s.home, ".config/fennec")

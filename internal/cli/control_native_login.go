@@ -53,14 +53,14 @@ func (s *daemonServices) nativeLogin(ctx context.Context, raw json.RawMessage, o
 	defer stop()
 	transport, err := channel.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if !transport.Supports("native_login") {
 		return nil, &control.Fault{Code: "not_ready", Message: "Cloud computer is updating", Retryable: true}
 	}
 	currentAccount := func() error {
 		if err := ctx.Err(); err != nil {
-			return err
+			return cloudTimeoutFault(ctx, err)
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -73,7 +73,7 @@ func (s *daemonServices) nativeLogin(ctx context.Context, raw json.RawMessage, o
 	if operation == "start" {
 		raw, err := transport.Operate(ctx, cloudops.Operation{Kind: "launch", Launch: &r.LocalLaunch{ID: plan.ID, Agent: plan.Agent, NativeLogin: true, LocalDirectory: "/", Device: config.Device}})
 		if err != nil {
-			return nil, err
+			return nil, cloudTimeoutFault(ctx, err)
 		}
 		if err = currentAccount(); err != nil {
 			return nil, err
@@ -98,7 +98,7 @@ func (s *daemonServices) nativeLogin(ctx context.Context, raw json.RawMessage, o
 	}
 	result, err := transport.Operate(ctx, cloudops.Operation{Kind: kind, Login: &plan, Address: receipt.Address})
 	if err != nil {
-		return nil, err
+		return nil, cloudTimeoutFault(ctx, err)
 	}
 	if err = currentAccount(); err != nil {
 		return nil, err
