@@ -212,6 +212,44 @@ func TestRemovalCleanupRemovesAutoUpdateAndRecentEmptyUpdateDirs(t *testing.T) {
 	}
 }
 
+func TestRemovalCleanupBootsOutCallerLast(t *testing.T) {
+	runCase := func(callerIsDaemon bool) []string {
+		home := t.TempDir()
+		app := filepath.Join(home, "Applications", "Fennec.app")
+		agents := filepath.Join(home, "Library/LaunchAgents")
+		if err := os.MkdirAll(agents, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(agents, daemonLabel+".plist"), daemonPlist(filepath.Join(app, "Contents/MacOS/fen"), "/dev/null"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		var order []string
+		prev := removalBootout
+		removalBootout = func(_ context.Context, target string) {
+			switch target {
+			case rolloverTarget():
+				order = append(order, "rollover")
+			case cleanupTarget():
+				order = append(order, "cleanup")
+			default:
+				order = append(order, target)
+			}
+		}
+		defer func() { removalBootout = prev }()
+		performRemovalCleanup(context.Background(), home, app, nil, true, func() {
+			order = append(order, "daemon")
+		}, callerIsDaemon)
+		return order
+	}
+
+	if got := runCase(true); len(got) != 3 || got[0] != "rollover" || got[1] != "cleanup" || got[2] != "daemon" {
+		t.Fatalf("daemon caller bootout order = %v, want [rollover cleanup daemon]", got)
+	}
+	if got := runCase(false); len(got) != 3 || got[0] != "rollover" || got[1] != "daemon" || got[2] != "cleanup" {
+		t.Fatalf("cleanup caller bootout order = %v, want [rollover daemon cleanup]", got)
+	}
+}
+
 // With the last agent turned off the terminal is the user's again: startup
 // files byte for byte, no shims or initializers, the wrapped entry restored,
 // and nothing left that would install the integration again (FEN-1405).

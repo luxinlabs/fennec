@@ -217,12 +217,22 @@ func withdrawTerminalIntegration(ctx context.Context, home string, entries []str
 	return failed
 }
 
+var removalBootout = func(ctx context.Context, target string) {
+	if runtime.GOOS == "darwin" {
+		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", target).Run()
+	}
+}
+
+func rolloverTarget() string { return "gui/" + strconv.Itoa(os.Getuid()) + "/" + rolloverLabel }
+
 // performRemovalCleanup restores the user's environment, in reverse order of
 // installation. Each step leaves alone anything that is no longer what Fennec
 // wrote. removeSelf also removes the stable dispatcher and the cleanup agent.
 // bootoutDaemon stops a daemon whose registration was removed; it runs after
-// every file step, since the daemon itself may be the caller.
-func performRemovalCleanup(ctx context.Context, home, app string, entries []string, removeSelf bool, bootoutDaemon func()) {
+// every file step. When callerIsDaemon is true (the daemon's own Trash watcher),
+// rollover and cleanup are booted out before bootoutDaemon so a synchronous
+// self-bootout cannot truncate them.
+func performRemovalCleanup(ctx context.Context, home, app string, entries []string, removeSelf bool, bootoutDaemon func(), callerIsDaemon ...bool) {
 	restoreCodexDesktop(ctx, home)
 	_ = os.Remove(filepath.Join(home, ".config/fennec/takeover.json"))
 	// What the last preparation recorded about the cloud computer. A reinstall
@@ -266,12 +276,18 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 		_ = os.Remove(cleanupPlistPath(home))
 		cleanupLog(home, "cleanup complete")
 	}
+	selfIsDaemon := len(callerIsDaemon) > 0 && callerIsDaemon[0]
+	if removeSelf {
+		removalBootout(ctx, rolloverTarget())
+		if selfIsDaemon {
+			removalBootout(ctx, cleanupTarget())
+		}
+	}
 	if daemonRemoved && bootoutDaemon != nil {
 		bootoutDaemon()
 	}
-	if removeSelf && runtime.GOOS == "darwin" {
-		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+rolloverLabel).Run()
+	if removeSelf && !selfIsDaemon {
 		// Last: this may end the running cleanup process itself.
-		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", cleanupTarget()).Run()
+		removalBootout(ctx, cleanupTarget())
 	}
 }

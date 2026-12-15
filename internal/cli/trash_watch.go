@@ -83,7 +83,7 @@ func bundleRemovedOrTrashed(app string, currentExecutable func() string) bool {
 func cleanupLocalAfterTrash(home, app string, entries []string, bootout func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	performRemovalCleanup(ctx, home, app, entries, true, bootout)
+	performRemovalCleanup(ctx, home, app, entries, true, bootout, true)
 }
 
 func watchInstalledApplication(ctx context.Context, interval time.Duration, home, app string, currentExecutable func() string, entries func(string) []string, bootout func(), onRemoved func()) {
