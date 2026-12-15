@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fennec/internal/cloudops"
 	"fennec/internal/control"
 	"fennec/internal/setup"
@@ -43,7 +44,7 @@ func (s *daemonServices) nativeModelOperation(ctx context.Context, raw json.RawM
 	defer stop()
 	transport, err := channel.get(ctx)
 	if err != nil {
-		return nil, err
+		return nil, modelFault(ctx, err)
 	}
 	if !transport.Supports(kind) {
 		return nil, &control.Fault{Code: "not_ready", Message: "Cloud computer is updating", Retryable: true}
@@ -53,15 +54,19 @@ func (s *daemonServices) nativeModelOperation(ctx context.Context, raw json.RawM
 		return nil, modelFault(ctx, err)
 	}
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return nil, modelFault(ctx, err)
 	}
 	return json.RawMessage(result), nil
 }
 
 // modelFault gives a failure of the cloud computer's model operation its
 // reason. A plain error would reach the person as the generic "control
-// operation failed"; a cancelled request stays as it is.
+// operation failed"; a deadline expiry becomes a retryable timeout fault,
+// while a cancelled request stays as it is.
 func modelFault(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)) {
+		return &control.Fault{Code: "timeout", Message: "Cloud computer did not answer in time; try again", Retryable: true, Cause: err}
+	}
 	if ctx.Err() != nil {
 		return err
 	}
