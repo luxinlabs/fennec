@@ -81,7 +81,7 @@ func (terminal *hostTerminal) stop() {
 	terminal.call("terminal.kill", nil)
 }
 func terminalAgentHome(home, id string, environment []string) string {
-	locations := map[string][2]string{"claude": {"CLAUDE_CONFIG_DIR", ".claude"}, "pi": {"PI_CODING_AGENT_DIR", ".pi/agent"}, "kimi": {"KIMI_CODE_HOME", ".kimi-code"}, "opencode": {"XDG_DATA_HOME", ".local/share"}, "cursor": {"CURSOR_CONFIG_DIR", ".cursor"}, "grok": {"GROK_HOME", ".grok"}}
+	locations := map[string][2]string{"codex": {"CODEX_HOME", ""}, "claude": {"CLAUDE_CONFIG_DIR", ".claude"}, "pi": {"PI_CODING_AGENT_DIR", ".pi/agent"}, "kimi": {"KIMI_CODE_HOME", ".kimi-code"}, "opencode": {"XDG_DATA_HOME", ".local/share"}, "cursor": {"CURSOR_CONFIG_DIR", ".cursor"}, "grok": {"GROK_HOME", ".grok"}}
 	location := locations[id]
 	root := filepath.Join(home, location[1])
 	for _, entry := range environment {
@@ -291,7 +291,9 @@ func (server *Server) startTerminalHost(connection *peer, session Session, servi
 
 func (terminal *hostTerminal) syncHistory() {
 	host := terminal.host
-	bundle, _, err := r.CollectLocalSession(terminal.agentHome, host.session.Harness, terminal.directory, host.session.ID, []string{"--continue"})
+	// Use the same per-agent resume resolver as startup. Codex uses
+	// `resume --last`, not Claude's `--continue`.
+	bundle, _, err := r.ResumeArguments(terminal.agentHome, host.session.Harness, terminal.directory, host.session.ID, "")
 	if err != nil || bundle == nil {
 		return
 	}
