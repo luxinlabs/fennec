@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -138,6 +139,44 @@ func attachTimeoutFor(base time.Duration, totalBytes int64) time.Duration {
 	}
 	extra := time.Duration((totalBytes+bytesPerSecond-1)/bytesPerSecond) * time.Second
 	return min(base+extra, capTimeout)
+}
+
+var sessionAttachLockPath = func() (string, error) {
+	socket, err := controlSocket()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(socket), "session-attach.lock"), nil
+}
+
+func acquireSessionAttachLock(path string, wait time.Duration) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			var once sync.Once
+			return func() { once.Do(func() { syscall.Flock(int(file.Fd()), syscall.LOCK_UN); file.Close() }) }, nil
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN && err != syscall.EINTR {
+			file.Close()
+			return nil, err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			file.Close()
+			return nil, &sessionCommandError{code: "timeout", message: "Operation timed out; inspect status before retrying", exit: 5}
+		}
+		if err != syscall.EINTR {
+			time.Sleep(min(25*time.Millisecond, remaining))
+		}
+	}
 }
 
 var sessionProjectID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
@@ -378,6 +417,17 @@ func runSessionCommandWithProgress(args []string, input io.Reader, output, progr
 		}
 		if !explicitTimeout && len(prepared) > 0 {
 			*timeout = attachTimeoutFor(*timeout, attachBytes)
+		}
+		if len(prepared) > 0 {
+			lockPath, err := sessionAttachLockPath()
+			if err != nil {
+				return err
+			}
+			release, err := acquireSessionAttachLock(lockPath, control.BoardMaxTimeout)
+			if err != nil {
+				return err
+			}
+			defer release()
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)

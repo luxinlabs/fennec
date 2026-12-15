@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -572,4 +573,146 @@ func TestSessionOutputActiveReadFailureReturnsOperationFailed(t *testing.T) {
 	if ExitCode(err) != 1 || !strings.Contains(err.Error(), `"code":"operation_failed"`) || output.Len() != 0 {
 		t.Fatalf("active read failure: %v (exit %d) stdout=%q", err, ExitCode(err), output.String())
 	}
+}
+
+func withSessionAttachLockPath(t *testing.T, path string) {
+	t.Helper()
+	prev := sessionAttachLockPath
+	sessionAttachLockPath = func() (string, error) { return path, nil }
+	t.Cleanup(func() { sessionAttachLockPath = prev })
+}
+
+func TestSessionAttachLockSerializesHolders(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "session-attach.lock")
+	firstHeld, releaseFirst := make(chan struct{}), make(chan struct{})
+	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+	var active atomic.Int32
+	hold := func(done chan<- error, wait <-chan struct{}) {
+		release, err := acquireSessionAttachLock(lockPath, 2*time.Second)
+		if err != nil {
+			done <- err
+			return
+		}
+		if active.Add(1) != 1 {
+			err = errors.New("lock overlap")
+		} else if wait != nil {
+			close(firstHeld)
+			<-wait
+		}
+		active.Add(-1)
+		release()
+		done <- err
+	}
+	go hold(firstDone, releaseFirst)
+	select {
+	case <-firstHeld:
+	case err := <-firstDone:
+		t.Fatal(err)
+	}
+	go hold(secondDone, nil)
+	select {
+	case err := <-secondDone:
+		t.Fatalf("second holder acquired lock early: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseFirst)
+	if err1, err2 := <-firstDone, <-secondDone; err1 != nil || err2 != nil {
+		t.Fatalf("first=%v second=%v", err1, err2)
+	}
+}
+
+func TestSessionAttachLockTimeout(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "session-attach.lock")
+	release, err := acquireSessionAttachLock(lockPath, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	const wait = 200 * time.Millisecond
+	started := time.Now()
+	second, err := acquireSessionAttachLock(lockPath, wait)
+	elapsed := time.Since(started)
+	if second != nil {
+		second()
+	}
+	var cmdErr *sessionCommandError
+	if !errors.As(err, &cmdErr) || cmdErr.code != "timeout" || ExitCode(err) != 5 || cmdErr.message != "Operation timed out; inspect status before retrying" || elapsed < wait || elapsed > wait+time.Second {
+		t.Fatalf("got err=%v exit=%d elapsed=%s", err, ExitCode(err), elapsed)
+	}
+}
+
+func TestSessionCreateAttachWaitsWithoutConsumingTimeout(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "session-attach.lock")
+	withSessionAttachLockPath(t, lockPath)
+	attach := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(attach, []byte("hello"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireSessionAttachLock(lockPath, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var released atomic.Bool
+	var calls atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		args := []string{"create", "--project", "p", "--title", "T", "--body", "B", "--attach", attach, "--timeout", "300ms", "--local", "--json"}
+		done <- runSessionCommand(args, strings.NewReader(""), io.Discard, func(ctx context.Context, method string, _ map[string]any, into any) error {
+			calls.Add(1)
+			if !released.Load() {
+				return errors.New("caller invoked while lock held")
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if method == "board.attachment.import" {
+				return json.Unmarshal([]byte(`{"id":"att-1","name":"note.txt","media_type":"text/plain","size":5}`), into)
+			}
+			return json.Unmarshal([]byte(`{"number":1}`), into)
+		})
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("caller invoked %d times while lock was held", calls.Load())
+	}
+	released.Store(true)
+	release()
+	if err := <-done; err != nil || calls.Load() != 2 {
+		t.Fatalf("err=%v calls=%d", err, calls.Load())
+	}
+}
+
+func TestSessionWithoutAttachSkipsLock(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	withSessionAttachLockPath(t, filepath.Join(blocker, "missing", "session-attach.lock"))
+	for _, test := range []struct {
+		args []string
+		resp string
+	}{
+		{[]string{"create", "--project", "p", "--title", "T", "--body", "B", "--local", "--json"}, `{"number":1}`},
+		{[]string{"steer", "--project", "p", "--number", "1", "--body", "B", "--json"}, `{"status":"working","messages":[{"uid":"follow-1","id":2,"author":"me","body":"B","follow_up":true}],"runs":[{"id":"run-1","state":"running","input_uids":["follow-1"]}]}`},
+	} {
+		err := runSessionCommand(test.args, strings.NewReader(""), io.Discard, func(_ context.Context, _ string, _ map[string]any, into any) error {
+			return json.Unmarshal([]byte(test.resp), into)
+		})
+		if err != nil {
+			t.Fatalf("%s without --attach failed: %v", test.args[0], err)
+		}
+	}
+}
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "fen-cli-test-")
+	if err != nil {
+		panic(err)
+	}
+	sessionAttachLockPath = func() (string, error) { return filepath.Join(dir, "session-attach.lock"), nil }
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
