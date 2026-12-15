@@ -247,8 +247,8 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 		_ = os.Remove(plist)
 		daemonRemoved = true
 	}
-	// Previous bundles kept by updates, and interrupted installs.
-	for _, dir := range installation.PruneStaging(filepath.Dir(app)) {
+	// Previous bundles kept by updates, auto-update staging, and interrupted installs.
+	for _, dir := range installation.PruneStagingForRemoval(filepath.Dir(app)) {
 		cleanupLog(home, "removed "+dir)
 	}
 	if removeSelf {
@@ -270,6 +270,7 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 		bootoutDaemon()
 	}
 	if removeSelf && runtime.GOOS == "darwin" {
+		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+rolloverLabel).Run()
 		// Last: this may end the running cleanup process itself.
 		_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", cleanupTarget()).Run()
 	}

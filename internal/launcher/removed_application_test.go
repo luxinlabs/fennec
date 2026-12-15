@@ -80,7 +80,9 @@ func TestRemovedApplicationWithoutOriginalFailsWithoutRecursion(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(daemon)
-	output, err := exec.Command(filepath.Join(shims, "codex")).CombinedOutput()
+	cmd := exec.Command(filepath.Join(shims, "codex"))
+	cmd.Env = []string{"PATH=" + shims}
+	output, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 127 || !strings.Contains(string(output), "Reinstall") {
 		t.Fatal(string(output), err)
@@ -99,5 +101,51 @@ func TestOriginalDiscoverySkipsOtherStaleFennecShimDirectories(t *testing.T) {
 	resolved, err := ResolveOriginal("codex", old+string(os.PathListSeparator)+native, filepath.Join(root, "current-shims"), filepath.Join(root, "fen"))
 	if err != nil || resolved != target {
 		t.Fatal("stale shim captured as the original executable", resolved, err)
+	}
+}
+
+func TestRemovedApplicationShimFallsBackToCallerPATH(t *testing.T) {
+	root := t.TempDir()
+	daemon := filepath.Join(root, "Fennec.app", "fen")
+	if err := os.MkdirAll(filepath.Dir(daemon), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemon, []byte("#!/bin/sh\nexit 91\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shims := filepath.Join(root, "shims")
+	// Generate shims before kimi exists on searchPath (e.g. installed later or in a PATH dir the daemon did not see).
+	if err := InstallShims(shims, daemon, ""); err != nil {
+		t.Fatal(err)
+	}
+	staleShims := filepath.Join(root, "stale-shims")
+	if err := os.MkdirAll(staleShims, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleShims, "kimi"), []byte("#!/bin/sh\n# Fennec managed launcher v1\nexit 88\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	userBin := filepath.Join(root, "user-bin")
+	if err := os.MkdirAll(userBin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userBin, "kimi"), []byte("#!/bin/sh\nprintf 'real-kimi:%s\\n' \"$*\"\nexit 17\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(filepath.Dir(daemon))
+	cmd := exec.Command(filepath.Join(shims, "kimi"), "hello", "world")
+	cmd.Env = []string{"PATH=" + shims + ":" + staleShims + ":" + userBin + ":/usr/bin:/bin"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 17 {
+		t.Fatalf("expected exit 17 from real kimi, got err=%v stderr=%q out=%q", err, stderr.String(), string(out))
+	}
+	if string(out) != "real-kimi:hello world\n" {
+		t.Fatalf("unexpected stdout: %q", string(out))
+	}
+	if !strings.Contains(stderr.String(), "Running locally") {
+		t.Fatalf("expected local fallback notice, got stderr=%q", stderr.String())
 	}
 }

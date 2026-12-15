@@ -56,10 +56,6 @@ func pathHasTrashSegment(path string) bool {
 }
 
 func bundleRemovedOrTrashed(app string, currentExecutable func() string) bool {
-	parent := filepath.Dir(app)
-	if installation.UpdateInProgress(parent) {
-		return false
-	}
 	if currentExecutable != nil {
 		if exe := currentExecutable(); exe != "" {
 			if pathHasTrashSegment(exe) {
@@ -69,6 +65,10 @@ func bundleRemovedOrTrashed(app string, currentExecutable func() string) bool {
 				return true
 			}
 		}
+	}
+	parent := filepath.Dir(app)
+	if installation.UpdateInProgress(parent) {
+		return false
 	}
 	daemon := filepath.Join(app, "Contents/MacOS/fen")
 	if info, err := os.Stat(daemon); err != nil || !info.Mode().IsRegular() {
@@ -136,11 +136,9 @@ func startTrashWatcher(ctx context.Context, cancel context.CancelFunc, home, arg
 		return exe
 	}, agent.ManagedEntryPaths, func() {
 		if runtime.GOOS == "darwin" {
-			target := daemonTarget()
-			go func() {
-				time.Sleep(150 * time.Millisecond)
-				_ = exec.Command("/bin/launchctl", "bootout", target).Run()
-			}()
+			step, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			_ = exec.CommandContext(step, "/bin/launchctl", "bootout", daemonTarget()).Run()
 		}
 	}, cancel)
 }

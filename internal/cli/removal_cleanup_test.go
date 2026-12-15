@@ -178,6 +178,40 @@ func TestRemovalCleanupCleansCustomZDotDirWithoutManifest(t *testing.T) {
 	}
 }
 
+func TestTrashedExecutableDetectedEvenDuringRecentUpdateStaging(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "Applications", "Fennec.app")
+	if err := os.MkdirAll(filepath.Join(root, "Applications", ".fennec-update-1", "incoming.app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	trashed := filepath.Join(root, ".Trash", "Fennec.app", "Contents", "MacOS", "fen")
+	if !bundleRemovedOrTrashed(app, func() string { return trashed }) {
+		t.Fatal("trashed executable was masked by recent update staging")
+	}
+}
+
+func TestRemovalCleanupRemovesAutoUpdateAndRecentEmptyUpdateDirs(t *testing.T) {
+	home := t.TempDir()
+	appsDir := filepath.Join(home, "Applications")
+	app := filepath.Join(appsDir, "Fennec.app")
+	autoUpdate := filepath.Join(appsDir, ".fennec-autoupdate", "staged-payload")
+	emptyUpdate := filepath.Join(appsDir, ".fennec-update-empty")
+	if err := os.MkdirAll(autoUpdate, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(emptyUpdate, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	performRemovalCleanup(context.Background(), home, app, nil, true, nil)
+
+	for _, gone := range []string{filepath.Join(appsDir, ".fennec-autoupdate"), emptyUpdate} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s still present after removal cleanup", gone)
+		}
+	}
+}
+
 // With the last agent turned off the terminal is the user's again: startup
 // files byte for byte, no shims or initializers, the wrapped entry restored,
 // and nothing left that would install the integration again (FEN-1405).

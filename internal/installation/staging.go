@@ -165,3 +165,42 @@ func PruneStaging(parent string) []string {
 	}
 	return removed
 }
+
+// PruneStagingForRemoval cleans up both auto-updater staging (.fennec-autoupdate)
+// and .fennec-update-* directories when the application itself is being removed,
+// without the 10-minute recency holdback. Directories still backing a running
+// process are preserved.
+func PruneStagingForRemoval(parent string) []string {
+	var removed []string
+	autoUpdate := filepath.Join(parent, ".fennec-autoupdate")
+	if _, err := os.Lstat(autoUpdate); err == nil {
+		if os.RemoveAll(autoUpdate) == nil {
+			removed = append(removed, autoUpdate)
+		}
+	}
+	dirs := stagingDirs(parent)
+	if len(dirs) == 0 {
+		return removed
+	}
+	running := RunningExecutables()
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		inUse := false
+		for _, path := range running {
+			if strings.HasPrefix(path, dir+string(filepath.Separator)) {
+				inUse = true
+				break
+			}
+		}
+		if inUse {
+			continue
+		}
+		if os.RemoveAll(dir) == nil {
+			removed = append(removed, dir)
+		}
+	}
+	return removed
+}

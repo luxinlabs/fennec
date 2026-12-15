@@ -7,6 +7,7 @@ import (
 	"fennec/internal/account"
 	"fennec/internal/agent"
 	"fennec/internal/control"
+	"fennec/internal/installation"
 	"fennec/internal/launcher"
 	"fennec/internal/runta"
 	"fennec/internal/setup"
@@ -215,8 +216,9 @@ func runUninstallWorker(path string) error {
 					return err
 				}
 			}
-			// The cleanup agent would otherwise act on the removal itself.
+			// The cleanup and rollover agents would otherwise act on the removal itself.
 			_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", cleanupTarget()).Run()
+			_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+rolloverLabel).Run()
 			return stopUninstallProcesses(ctx, plan.Local.Apps, work.ParentPID)
 		},
 		RestoreCommands: func(ctx context.Context) error {
@@ -259,7 +261,11 @@ func runUninstallWorker(path string) error {
 			if err := uninstall.RemoveLocalApps(others); err != nil {
 				return err
 			}
-			return uninstall.RemoveLocalApps([]string{plan.Local.App})
+			if err := uninstall.RemoveLocalApps([]string{plan.Local.App}); err != nil {
+				return err
+			}
+			installation.PruneStagingForRemoval(filepath.Dir(plan.Local.App))
+			return nil
 		},
 	}
 	if err = uninstall.Execute(ctx, record.Request, plan.Cloud, steps); err != nil {
