@@ -7,6 +7,7 @@ import (
 	"fennec/internal/agent"
 	"fennec/internal/installation"
 	"fennec/internal/launcher"
+	"fennec/internal/setup"
 	"fennec/internal/uninstall"
 	"fmt"
 	"os"
@@ -196,6 +197,16 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 	shellCandidates := map[string]bool{}
 	for _, name := range []string{".zshenv", ".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/conf.d/fennec.fish"} {
 		shellCandidates[filepath.Join(home, name)] = true
+	}
+	if realHome, err := os.UserHomeDir(); err == nil && filepath.Clean(realHome) == filepath.Clean(home) {
+		zdot, xdg := setup.LocalShellDirectories(ctx)
+		if filepath.IsAbs(zdot) && filepath.Clean(zdot) != filepath.Clean(home) {
+			shellCandidates[filepath.Join(zdot, ".zshenv")] = true
+			shellCandidates[filepath.Join(zdot, ".zshrc")] = true
+		}
+		if filepath.IsAbs(xdg) {
+			shellCandidates[filepath.Join(xdg, "fish/conf.d/fennec.fish")] = true
+		}
 	}
 	for _, recorded := range launcher.RecordedShellFiles(home) {
 		shellCandidates[recorded] = true

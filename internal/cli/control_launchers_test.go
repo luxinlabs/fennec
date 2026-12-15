@@ -110,3 +110,17 @@ func TestOfflineLauncherRefreshMigratesOldPathsAndPreservesCustomFiles(t *testin
 		t.Fatalf("native executable lost: %s %v", resolved, err)
 	}
 }
+
+func TestFreshStartupLauncherRefreshDoesNotInstallShimsBeforeTakeover(t *testing.T) {
+	home := t.TempDir()
+	current := launcherBundle(t, filepath.Join(home, "Applications/Fennec.app"), "new")
+	if err := refreshManagedLaunchers(home, current, "", nil); err != nil {
+		t.Fatalf("refreshManagedLaunchers: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local/share/fennec/shims")); !os.IsNotExist(err) {
+		t.Fatalf("shims directory should not be created before first takeover: %v", err)
+	}
+	if terminalIntegrationWanted(home) {
+		t.Fatal("terminalIntegrationWanted became true after startup refresh with no takeover enabled")
+	}
+}

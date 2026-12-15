@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"fennec/internal/launcher"
 	"fennec/internal/uninstall"
+	"path/filepath"
 	"testing"
 )
 
@@ -28,5 +30,25 @@ func TestUninstallRetryCannotSubstituteCloudTarget(t *testing.T) {
 	current.DeleteCloud = false
 	if matchesPendingUninstall(current, previous) {
 		t.Fatal("pending cloud deletion silently abandoned")
+	}
+}
+
+func TestResolveUninstallExecutableMapsStableDispatcherToRegisteredBundle(t *testing.T) {
+	home := t.TempDir()
+	app := filepath.Join(home, "Applications/Fennec.app")
+	bundleExe := launcherBundle(t, app, "0.5.64")
+	stable, err := launcher.RefreshStable(home, bundleExe)
+	if err != nil {
+		t.Fatalf("RefreshStable: %v", err)
+	}
+	if got := resolveUninstallExecutable(home, stable); got != bundleExe {
+		t.Fatalf("resolveUninstallExecutable(stable) = %q, want %q", got, bundleExe)
+	}
+	plan, err := uninstall.DiscoverLocal(home, resolveUninstallExecutable(home, stable), nil, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal via resolved stable executable failed: %v", err)
+	}
+	if plan.App != app {
+		t.Fatalf("plan.App = %q, want %q", plan.App, app)
 	}
 }

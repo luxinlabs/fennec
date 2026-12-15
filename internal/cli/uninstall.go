@@ -385,6 +385,21 @@ func matchesPendingUninstall(plan uninstall.Plan, pending uninstall.Record) bool
 	return plan.Cloud.ID == pending.Plan.Cloud.ID && plan.Cloud.Owner == pending.Plan.Cloud.Owner
 }
 
+func resolveUninstallExecutable(home, executable string) string {
+	stable := launcher.StableExecutable(home)
+	a, errA := os.Stat(executable)
+	b, errB := os.Stat(stable)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		return executable
+	}
+	if registered := launcher.RegisteredExecutable(home); registered != "" {
+		if info, err := os.Stat(registered); err == nil && info.Mode().IsRegular() {
+			return registered
+		}
+	}
+	return executable
+}
+
 func uninstallCommand(arguments []string, output io.Writer) error {
 	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	flags.SetOutput(output)
@@ -406,6 +421,7 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	executable = resolveUninstallExecutable(home, executable)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	token := ""

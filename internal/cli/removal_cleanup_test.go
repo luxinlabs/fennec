@@ -141,3 +141,39 @@ func TestRemoveChatGPTStateFilesRemovesPerUserAndLegacyFiles(t *testing.T) {
 		t.Errorf("sibling file removed: %v", err)
 	}
 }
+
+func TestRemovalCleanupCleansCustomZDotDirWithoutManifest(t *testing.T) {
+	home := t.TempDir()
+	zdot := filepath.Join(home, "custom-zdot")
+	if err := os.MkdirAll(zdot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", zdot)
+	original := "# custom zdot\n"
+	zshrc := filepath.Join(zdot, ".zshrc")
+	if err := os.WriteFile(zshrc, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(home, "Applications/Fennec.app")
+	exe := launcherBundle(t, app, "0.5.64")
+	report := launcher.InstallShellTargets(launcher.ShellTargets{
+		Home:       home,
+		Shell:      "/bin/zsh",
+		ZDotDir:    zdot,
+		Dispatcher: exe,
+	})
+	if len(report.Written) == 0 {
+		t.Fatalf("expected shell files written, got %+v", report)
+	}
+	_ = os.Remove(filepath.Join(home, ".local/share/fennec/shell-files.json"))
+
+	performRemovalCleanup(context.Background(), home, app, nil, true, nil)
+
+	if data, err := os.ReadFile(zshrc); err != nil || string(data) != original {
+		t.Fatalf("custom ZDOTDIR/.zshrc not restored: %q (err=%v)", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(zdot, ".zshenv")); !os.IsNotExist(err) {
+		t.Fatalf("created custom ZDOTDIR/.zshenv still present: %v", err)
+	}
+}

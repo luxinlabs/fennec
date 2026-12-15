@@ -31,8 +31,10 @@ func refreshInstalledLaunchers(home, executable string) error {
 
 func refreshManagedLaunchers(home, executable, searchPath string, entries []string) error {
 	failures := []error{}
-	if err := launcher.InstallShims(filepath.Join(home, ".local/share/fennec/shims"), executable, searchPath); err != nil {
-		failures = append(failures, err)
+	if terminalIntegrationWanted(home) {
+		if err := launcher.InstallShims(filepath.Join(home, ".local/share/fennec/shims"), executable, searchPath); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	for _, entry := range entries {
 		for id := range launcher.Supported {
