@@ -33,6 +33,14 @@ func (s *Sessions) read(command string) ([]byte, error) {
 	return output, err
 }
 
+// readBulk runs a large read on its own SSH channel rather than the paced
+// resident stream (like board.go's requestList), so long initial transcripts
+// transfer at full link speed without truncating history.
+func (s *Sessions) readBulk(command string) ([]byte, error) {
+	output, _, err := s.runReadOn(func(string) (string, error) { return command, nil }, true)
+	return output, err
+}
+
 // stepwise is the reader for a cloud computer without `fennec-terminal transcript`.
 func (s *Sessions) stepwise() *chatlog.Reader {
 	s.mu.Lock()
@@ -57,9 +65,13 @@ func (s *Sessions) Transcript(address, sessionID string, offset int64) (out0 str
 	s.mu.Unlock()
 	if !old {
 		cmd := `"$HOME/.local/fennec/bin/fennec-terminal" transcript ` + address + " " + sessionID + " " + strconv.FormatInt(offset, 10) + " --lazy-images"
+		run := s.read
+		if offset < 0 {
+			run = s.readBulk
+		}
 		var raw []byte
 		if !plain {
-			raw, err = s.read(transcriptCompressedCommand(cmd))
+			raw, err = run(transcriptCompressedCommand(cmd))
 			if err == nil {
 				decoded, gzErr := gunzipBytes(raw)
 				if gzErr != nil {
@@ -75,7 +87,7 @@ func (s *Sessions) Transcript(address, sessionID string, offset int64) (out0 str
 			}
 		}
 		if plain {
-			raw, err = s.read("exec " + cmd)
+			raw, err = run("exec " + cmd)
 			if err == nil {
 				return strings.TrimSpace(string(raw)), nil
 			}

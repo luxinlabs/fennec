@@ -324,8 +324,8 @@ func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *tes
 	if !keepTranscriptLine(genericSample, false) {
 		t.Fatal("expected GENERIC line to remain untouched for non-agy logs")
 	}
-	// 1. Write 260 turns (~3 MiB parsed JSON) plus GENERIC tool outputs so initial
-	//    read exercises InitialMaxBytes without truncating typical sessions.
+	// 1. Write 260 turns (~3 MiB parsed JSON) plus GENERIC tool outputs and verify
+	//    initial read preserves all visible history in InitialWindow without silent trimming.
 	replyBody := strings.Repeat("detailed answer text ", 500)
 	for i := 0; i < 260; i++ {
 		fmt.Fprintf(f, `{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:00:00Z","content":"<USER_REQUEST>\nQuestion %d\n</USER_REQUEST>"}`+"\n", i)
@@ -349,11 +349,12 @@ func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *tes
 	if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
 		t.Fatal(err)
 	}
-	if !chunk.Reset || len(chunk.Items) == 0 || len(raw) > InitialMaxBytes+(64<<10) {
-		t.Fatalf("unexpected initial chunk: reset=%v items=%d rawBytes=%d", chunk.Reset, len(chunk.Items), len(raw))
+	// Each turn produces 3 items (user, agent, end): 260 * 3 = 780 items, ~2.8 MiB JSON.
+	if !chunk.Reset || len(chunk.Items) != 260*3 || len(raw) <= (2<<20) {
+		t.Fatalf("expected full >2MiB initial history preserved without silent trimming: reset=%v items=%d rawBytes=%d", chunk.Reset, len(chunk.Items), len(raw))
 	}
-	if chunk.Items[len(chunk.Items)-1].Kind != "end" || !strings.HasPrefix(chunk.Items[len(chunk.Items)-2].Text, "Answer 259 ") {
-		t.Fatalf("expected newest items at tail, got last two: %+v", chunk.Items[len(chunk.Items)-2:])
+	if chunk.Items[0].Text != "Question 0" || chunk.Items[len(chunk.Items)-1].Kind != "end" || !strings.HasPrefix(chunk.Items[len(chunk.Items)-2].Text, "Answer 259 ") {
+		t.Fatalf("expected first and last turns intact, got first=%+v lastTwo=%+v", chunk.Items[0], chunk.Items[len(chunk.Items)-2:])
 	}
 
 	// Incremental read after appending a new message continues seamlessly.

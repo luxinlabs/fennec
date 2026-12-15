@@ -484,9 +484,6 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 			}
 		}
 	}
-	if offset < 0 {
-		items = trimInitialItems(items)
-	}
 	result, err := json.Marshal(map[string]any{
 		"items":   items,
 		"offset":  endPosition,

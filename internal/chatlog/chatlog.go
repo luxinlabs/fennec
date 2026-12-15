@@ -47,14 +47,9 @@ const (
 	// carries it as base64. Such a line is read again whole, up to this.
 	MaxLine = 32 << 20
 	// How far back the first read looks. Only the lines it keeps are parsed.
-	InitialWindow = 16 << 20
-	// InitialMaxBytes bounds the parsed JSON size of an initial read (offset < 0)
-	// so pathological multi-megabyte replies do not time out over a paced mobile
-	// link, without truncating normal long sessions. The returned offset still
-	// points at the end of the log so incremental reads continue from there.
-	InitialMaxBytes = 2 << 20
-	maxInitialScan  = 4 * InitialWindow
-	pathTTL         = 10 * time.Second
+	InitialWindow  = 16 << 20
+	maxInitialScan = 4 * InitialWindow
+	pathTTL        = 10 * time.Second
 )
 
 var (
@@ -358,9 +353,6 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 			}
 		}
 	}
-	if offset < 0 {
-		items = trimInitialItems(items)
-	}
 	result, err := json.Marshal(map[string]any{"items": items, "offset": position, "reset": offset < 0, "path": path, "version": transcript.Version})
 	return string(result), err
 }
@@ -368,33 +360,6 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 // isAgyTranscriptPath reports whether path is an Antigravity CLI transcript.
 func isAgyTranscriptPath(path string) bool {
 	return strings.HasSuffix(path, "/.system_generated/logs/transcript_full.jsonl")
-}
-
-// trimInitialItems bounds an initial tail read (offset < 0) to roughly
-// InitialMaxBytes of JSON payload, always keeping at least the newest item so
-// a single long reply is never hidden.
-func trimInitialItems(items []transcript.Item) []transcript.Item {
-	if len(items) == 0 {
-		return items
-	}
-	budget := InitialMaxBytes
-	used := 0
-	keepFrom := len(items)
-	for i := len(items) - 1; i >= 0; i-- {
-		size := 96 + len(items[i].Text) + len(items[i].Tool) + len(items[i].Reason)
-		for _, img := range items[i].Images {
-			size += len(img) + 4
-		}
-		if keepFrom < len(items) && used+size > budget {
-			break
-		}
-		used += size
-		keepFrom = i
-	}
-	if keepFrom > 0 {
-		return items[keepFrom:]
-	}
-	return items
 }
 
 // keepLines is an awk program (options go before it) that prints

@@ -693,8 +693,12 @@ func (s *Sessions) runOnContext(ctx context.Context, script func(runtimeID strin
 // the link dropped (up to three attempts). Commands with effects use run,
 // which never repeats one whose outcome is unknown.
 func (s *Sessions) runRead(script func(runtimeID string) (string, error)) ([]byte, string, error) {
+	return s.runReadOn(script, false)
+}
+
+func (s *Sessions) runReadOn(script func(runtimeID string) (string, error), plain bool) ([]byte, string, error) {
 	for attempt := 1; ; attempt++ {
-		output, runtimeID, err := s.run(script)
+		output, runtimeID, err := s.runOn(script, nil, plain)
 		if err == nil || attempt == 3 || !transient(err) {
 			return output, runtimeID, err
 		}
