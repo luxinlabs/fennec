@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +19,8 @@ import (
 	"fennec/internal/agentinput"
 	"fennec/internal/board"
 	"fennec/internal/control"
+	"fennec/internal/setup"
+	"golang.org/x/term"
 )
 
 const sessionHelp = `Usage: fen session <command> --workspace <id> [--number <n>] [--json]
@@ -139,7 +142,11 @@ func attachTimeoutFor(base time.Duration, totalBytes int64) time.Duration {
 
 var sessionProjectID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-func runSessionCommand(args []string, input io.Reader, output io.Writer, call sessionCaller) (resultErr error) {
+func runSessionCommand(args []string, input io.Reader, output io.Writer, call sessionCaller) error {
+	return runSessionCommandWithProgress(args, input, output, os.Stderr, isTerminalWriter(os.Stderr), call)
+}
+
+func runSessionCommandWithProgress(args []string, input io.Reader, output, progress io.Writer, progressTTY bool, call sessionCaller) (resultErr error) {
 	jsonErrors := false
 	for _, arg := range args {
 		if arg == "--json" {
@@ -359,18 +366,18 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 	verb := "POST"
 	var payload any
 	var prepared []preparedAttach
+	var attachBytes int64
 	if action == "create" || action == "steer" {
 		var err error
 		prepared, err = prepareAttachFiles(attachFiles, invalid)
 		if err != nil {
 			return err
 		}
+		for _, file := range prepared {
+			attachBytes += file.size
+		}
 		if !explicitTimeout && len(prepared) > 0 {
-			var total int64
-			for _, file := range prepared {
-				total += file.size
-			}
-			*timeout = attachTimeoutFor(*timeout, total)
+			*timeout = attachTimeoutFor(*timeout, attachBytes)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -378,10 +385,6 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 	switch action {
 	case "create", "steer":
 		value, err := readBody()
-		if err != nil {
-			return err
-		}
-		attachments, err := importAttachFiles(ctx, call, prepared, invalid)
 		if err != nil {
 			return err
 		}
@@ -415,6 +418,15 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 					location = resolved
 				}
 			}
+			if *model != "" && len(prepared) > 0 && location == "cloud" {
+				if err := precheckCloudModel(ctx, call, *agent, *model); err != nil {
+					return err
+				}
+			}
+			attachments, err := importAttachFiles(ctx, call, prepared, invalid)
+			if err != nil {
+				return err
+			}
 			if location != "" {
 				create["run_location"] = location
 			}
@@ -423,6 +435,10 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 			}
 			payload = create
 		} else {
+			attachments, err := importAttachFiles(ctx, call, prepared, invalid)
+			if err != nil {
+				return err
+			}
 			path += "/continue"
 			steer := map[string]any{"author": *author, "body": value}
 			if len(attachments) > 0 {
@@ -468,8 +484,16 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 		verb = "GET"
 	}
 	var raw json.RawMessage
-	if err := call(ctx, "board.call", map[string]any{"method": verb, "path": path, "body": payload}, &raw); err != nil {
-		return err
+	callErr := func() error {
+		if len(prepared) > 0 {
+			if stop := startAttachUploadProgress(progress, progressTTY, len(prepared), attachBytes); stop != nil {
+				defer stop()
+			}
+		}
+		return call(ctx, "board.call", map[string]any{"method": verb, "path": path, "body": payload}, &raw)
+	}()
+	if callErr != nil {
+		return callErr
 	}
 	if action == "steer" {
 		return confirmSteer(ctx, call, path, raw, output)
@@ -495,6 +519,14 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 		}
 		var result json.RawMessage
 		if err := call(ctx, method, map[string]any{"session_id": sessionID}, &result); err != nil {
+			if action == "output" && !sessionStatusLooksActive(request) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+				return json.NewEncoder(output).Encode(map[string]any{
+					"request": raw,
+					"result":  nil,
+					"ended":   true,
+					"message": "session ended",
+				})
+			}
 			return err
 		}
 		response := map[string]any{"request": raw, "result": result}
@@ -715,4 +747,81 @@ func importAttachFiles(ctx context.Context, call sessionCaller, files []prepared
 		out = append(out, attachment)
 	}
 	return out, nil
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	return ok && file != nil && term.IsTerminal(int(file.Fd()))
+}
+
+func startAttachUploadProgress(w io.Writer, isTTY bool, count int, totalBytes int64) func() {
+	if !isTTY || w == nil || count <= 0 || totalBytes < 0 {
+		return nil
+	}
+	started := time.Now()
+	sizeText := adminBytes(uint64(totalBytes))
+	writeLine := func() {
+		secs := int(time.Since(started) / time.Second)
+		fmt.Fprintf(w, "\r\033[2KUploading %d attachment(s), %s total... %ds", count, sizeText, secs)
+	}
+	writeLine()
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				writeLine()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(done)
+			wg.Wait()
+			fmt.Fprint(w, "\r\033[2K")
+		})
+	}
+}
+
+func precheckCloudModel(ctx context.Context, call sessionCaller, agent, model string) error {
+	if agent != "claude" && agent != "codex" && agent != "cursor" {
+		return nil
+	}
+	var state setup.NativeModelState
+	if err := call(ctx, "model.get", map[string]any{"agent": agent}, &state); err != nil {
+		return nil
+	}
+	seenCurrent := false
+	ids := make([]string, 0, len(state.Models))
+	for _, m := range state.Models {
+		if m.ID == "" {
+			continue
+		}
+		if m.ID == model {
+			return nil
+		}
+		seenCurrent = seenCurrent || m.ID == state.Model
+		ids = append(ids, m.ID)
+	}
+	if agent == "codex" && state.Model != "" && !seenCurrent {
+		if state.Model == model {
+			return nil
+		}
+		ids = append(ids, state.Model)
+	}
+	if agent == "claude" && strings.HasPrefix(model, "claude-") && setup.NativeModelFamily(agent, model) {
+		return nil
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return &control.Fault{Code: board.ModelRefused, Message: fmt.Sprintf("%s has no model %q; choose one of: %s", agent, model, strings.Join(ids, ", "))}
 }

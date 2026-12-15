@@ -534,3 +534,42 @@ func TestSessionCommandTimeoutExit5(t *testing.T) {
 		t.Fatalf("steer timeout: %v (exit %d)", err, ExitCode(err))
 	}
 }
+
+func TestSessionOutputEndedReturnsSessionEnded(t *testing.T) {
+	const rawRequest = `{"number":1,"status":"done","session":"sess","messages":[{"id":1,"author":"codex","body":"done"}]}`
+	var output bytes.Buffer
+	err := runSessionCommand([]string{"output", "--project", "p", "--number", "1", "--json"}, strings.NewReader(""), &output, func(_ context.Context, method string, _ map[string]any, into any) error {
+		if method == "board.call" {
+			return json.Unmarshal([]byte(rawRequest), into)
+		}
+		return &control.Fault{Code: "operation_failed", Message: "control operation failed"}
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var got struct {
+		Request json.RawMessage `json:"request"`
+		Result  json.RawMessage `json:"result"`
+		Ended   bool            `json:"ended"`
+		Message string          `json:"message"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+		t.Fatalf("invalid JSON: %v (%s)", err, output.String())
+	}
+	if string(got.Request) != rawRequest || string(got.Result) != "null" || !got.Ended || got.Message != "session ended" {
+		t.Fatalf("unexpected output: %s", output.String())
+	}
+}
+
+func TestSessionOutputActiveReadFailureReturnsOperationFailed(t *testing.T) {
+	var output bytes.Buffer
+	err := runSessionCommand([]string{"output", "--project", "p", "--number", "1", "--json"}, strings.NewReader(""), &output, func(_ context.Context, method string, _ map[string]any, into any) error {
+		if method == "board.call" {
+			return json.Unmarshal([]byte(`{"number":1,"status":"working","session":"sess"}`), into)
+		}
+		return &control.Fault{Code: "operation_failed", Message: "control operation failed"}
+	})
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), `"code":"operation_failed"`) || output.Len() != 0 {
+		t.Fatalf("active read failure: %v (exit %d) stdout=%q", err, ExitCode(err), output.String())
+	}
+}

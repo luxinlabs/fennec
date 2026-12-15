@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -378,5 +380,92 @@ func TestSessionAttachScalesDefaultTimeout(t *testing.T) {
 	}
 	if got := attachTimeoutFor(time.Minute, 8*board.MaxFileBytes); got != control.BoardMaxTimeout {
 		t.Fatalf("max attachments timeout %s, want %s", got, control.BoardMaxTimeout)
+	}
+}
+
+func TestSessionAttachUploadProgress(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "a.bin")
+	second := filepath.Join(dir, "b.bin")
+	if err := os.WriteFile(first, make([]byte, 1536), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, make([]byte, 512), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	att := board.Attachment{ID: strings.Repeat("a", 64), Name: "a.bin", MediaType: "application/octet-stream", Size: 1536}
+	call := func(_ context.Context, method string, _ map[string]any, into any) error {
+		if method == "board.attachment.import" {
+			return json.Unmarshal(mustJSON(t, att), into)
+		}
+		return json.Unmarshal([]byte(`{"number":1}`), into)
+	}
+	args := []string{"create", "--project", "p", "--title", "T", "--body", "B", "--attach", first, "--attach", second, "--local", "--json"}
+
+	var ttyOut, ttyErr bytes.Buffer
+	if err := runSessionCommandWithProgress(args, strings.NewReader(""), &ttyOut, &ttyErr, true, call); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ttyErr.String(), "Uploading 2 attachment(s), 2.0 KiB total... ") || !strings.HasSuffix(ttyErr.String(), "\r\033[2K") {
+		t.Fatalf("bad tty progress: %q", ttyErr.String())
+	}
+
+	var plainOut, plainErr bytes.Buffer
+	if err := runSessionCommandWithProgress(args, strings.NewReader(""), &plainOut, &plainErr, false, call); err != nil {
+		t.Fatal(err)
+	}
+	if plainErr.Len() != 0 {
+		t.Fatalf("unexpected non-tty progress: %q", plainErr.String())
+	}
+	if !bytes.Equal(ttyOut.Bytes(), plainOut.Bytes()) || isTerminalWriter(&plainErr) {
+		t.Fatalf("stdout changed: tty=%q plain=%q", ttyOut.String(), plainOut.String())
+	}
+}
+
+func TestSessionCreatePrechecksCloudModelBeforeAttach(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "big.bin")
+	if err := os.WriteFile(file, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	att := board.Attachment{ID: strings.Repeat("a", 64), Name: "big.bin", MediaType: "application/octet-stream", Size: 4}
+	argsFor := func(agent, model string) []string {
+		return []string{"create", "--project", "p", "--title", "T", "--body", "B", "--agent", agent, "--model", model, "--attach", file, "--cloud", "--json"}
+	}
+	err := runSessionCommand(argsFor("codex", "bad-model"), strings.NewReader(""), io.Discard, func(_ context.Context, method string, params map[string]any, into any) error {
+		if method != "model.get" || params["agent"] != "codex" {
+			t.Fatalf("unexpected call before model check: %s %v", method, params)
+		}
+		return json.Unmarshal([]byte(`{"agent":"codex","models":[{"id":""},{"id":"gpt-5.4"},{"id":"gpt-5.3"}]}`), into)
+	})
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), board.ModelRefused) || !strings.Contains(err.Error(), `codex has no model \"bad-model\"; choose one of: gpt-5.4, gpt-5.3`) {
+		t.Fatalf("bad refusal: %v (exit %d)", err, ExitCode(err))
+	}
+	for _, tc := range []struct {
+		agent, model string
+		modelErr     error
+		wantMethods  string
+	}{
+		{"codex", "gpt-5.4", nil, "model.get,board.attachment.import,board.call"},
+		{"kimi", "custom", nil, "board.attachment.import,board.call"},
+		{"codex", "custom", errors.New("unavailable"), "model.get,board.attachment.import,board.call"},
+	} {
+		var seen []string
+		err := runSessionCommand(argsFor(tc.agent, tc.model), strings.NewReader(""), io.Discard, func(_ context.Context, method string, _ map[string]any, into any) error {
+			seen = append(seen, method)
+			switch method {
+			case "model.get":
+				if tc.modelErr != nil {
+					return tc.modelErr
+				}
+				return json.Unmarshal([]byte(`{"agent":"codex","models":[{"id":""},{"id":"gpt-5.4"}]}`), into)
+			case "board.attachment.import":
+				return json.Unmarshal(mustJSON(t, att), into)
+			default:
+				return json.Unmarshal([]byte(`{"number":1}`), into)
+			}
+		})
+		if err != nil || strings.Join(seen, ",") != tc.wantMethods {
+			t.Fatalf("%s/%s: err=%v seen=%v want %s", tc.agent, tc.model, err, seen, tc.wantMethods)
+		}
 	}
 }
