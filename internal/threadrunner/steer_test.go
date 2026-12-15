@@ -1,8 +1,11 @@
 package threadrunner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -13,11 +16,21 @@ import (
 type steerExecutor struct {
 	executorFixture
 	sent []string
+	put  func(name string, data []byte) (string, error)
 }
 
 func (e *steerExecutor) Query(_ context.Context, method string, params any) (json.RawMessage, error) {
 	if method == "terminal.list" {
 		return e.terminals()
+	}
+	if method == "terminal.put" && e.put != nil {
+		args := params.(map[string]any)
+		data := args["data"].([]byte)
+		path, err := e.put(args["name"].(string), data)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"path": path, "bytes": int64(len(data))})
 	}
 	if method == "terminal.send" {
 		e.sent = append(e.sent, params.(map[string]any)["text"].(string))
@@ -203,5 +216,72 @@ func TestSteerRetriesEnterOnlyWhenItWouldNotInterrupt(t *testing.T) {
 	current, _ := store.Request(p.ID, request.Number)
 	if agent.presses != 0 || current.Status != board.Unknown || !strings.HasPrefix(current.Failure, board.NotSubmittedPrefix) {
 		t.Fatalf("pressed Enter where it would interrupt the agent: presses=%d %s %q", agent.presses, current.Status, current.Failure)
+	}
+}
+
+func steerWithAttachment(t *testing.T, store board.Store, attachment board.Attachment, body string) (string, string) {
+	t.Helper()
+	p, err := store.CreateProject(board.Project{Name: "Thread", Workers: []board.Worker{{Agent: "claude", On: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetPrimary(true)
+	request, err := store.CreateRequest(p.ID, "me", "Question", "Start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := ""
+	e := &steerExecutor{put: func(name string, _ []byte) (string, error) {
+		staged = "/tmp/staged/" + name
+		return staged, nil
+	}}
+	s := Runner{Store: store, Executor: e, Command: "fen"}
+	step(t, s)
+	request, err = store.Request(p.ID, request.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sessions = []Session{{ID: request.Session, State: "live", Status: "working", Address: "t1"}}
+	if _, err := store.FollowUp(p.ID, request.Number, "me", body, []board.Attachment{attachment}); err != nil {
+		t.Fatal(err)
+	}
+	step(t, s)
+	if len(e.sent) != 1 || staged == "" {
+		t.Fatalf("expected 1 steer send with staged path, got sent=%q staged=%q", e.sent, staged)
+	}
+	return e.sent[0], staged
+}
+
+func TestSteerWithFileAttachmentNamesStagedPath(t *testing.T) {
+	store := board.Store{Home: t.TempDir(), Role: "local"}
+	attachment, err := store.SaveFile("notes.txt", "text/plain", []byte("follow-up file body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, staged := steerWithAttachment(t, store, attachment, "Please check the file")
+	wantLine := "Attached file(s) staged for you (read the full content from disk, it is not in this message): " + staged
+	lineIdx := strings.Index(sent, wantLine)
+	promptIdx := strings.Index(sent, "Please check the file")
+	if lineIdx < 0 || promptIdx < 0 || lineIdx >= promptIdx {
+		t.Fatalf("steer did not name staged file before prompt: %q", sent)
+	}
+}
+
+func TestSteerWithImageAttachmentKeepsBarePathPrefix(t *testing.T) {
+	store := board.Store{Home: t.TempDir(), Role: "local"}
+	var pngBytes bytes.Buffer
+	if err := png.Encode(&pngBytes, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	attachment, err := store.SaveAttachment(pngBytes.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, staged := steerWithAttachment(t, store, attachment, "Inspect the screenshot")
+	if strings.Contains(sent, "Attached file(s) staged for you") {
+		t.Fatalf("image steer gained a file reference line: %q", sent)
+	}
+	if !strings.HasPrefix(sent, staged+" \n\n") || !strings.Contains(sent, "Inspect the screenshot") {
+		t.Fatalf("image steer format changed: %q", sent)
 	}
 }

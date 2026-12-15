@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"fennec/internal/board"
@@ -85,7 +84,7 @@ func (s Runner) steer(ctx context.Context, p board.Project, request board.Reques
 	}
 	text := board.SteerPrompt(p, request, messages, s.Command)
 	if len(paths) > 0 {
-		text = strings.Join(paths, " ") + " \n\n" + text
+		text = requestDeliveryText(images, paths, text)
 	}
 	if err := verifyDelivery(attempt, s.Store, querier.Query, p.ID, request, terminal); err != nil {
 		os.Remove(marker)
