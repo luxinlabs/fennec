@@ -361,6 +361,9 @@ func (s *Sessions) connect(ctx context.Context) (*ssh.Client, string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.auth == nil && s.dialHook != nil && s.client != nil {
+		return s.client, s.runtimeID, nil
+	}
 	_, token, _, err := s.runtimeClient()
 	if err != nil {
 		return nil, "", err
