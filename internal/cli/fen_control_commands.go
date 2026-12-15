@@ -307,6 +307,7 @@ func fenControlCommand(arguments []string, output io.Writer) (bool, error) {
 func fenLoginCommand(args []string, output io.Writer) error {
 	reauth := false
 	wait := false
+	controllerOnly := false
 	timeout := 10 * time.Minute
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -314,10 +315,12 @@ func fenLoginCommand(args []string, output io.Writer) error {
 			reauth = true
 		case "--wait":
 			wait = true
+		case "--controller-only":
+			controllerOnly = true
 		case "--json":
 		case "--timeout":
 			if i+1 >= len(args) {
-				return fmt.Errorf("usage: fen login [--reauth] [--wait] [--timeout <duration>] [--json]")
+				return fmt.Errorf("usage: fen login [--reauth] [--wait] [--timeout <duration>] [--controller-only] [--json]")
 			}
 			i++
 			parsed, err := time.ParseDuration(args[i])
@@ -326,7 +329,7 @@ func fenLoginCommand(args []string, output io.Writer) error {
 			}
 			timeout = parsed
 		default:
-			return fmt.Errorf("usage: fen login [--reauth] [--wait] [--timeout <duration>] [--json]")
+			return fmt.Errorf("usage: fen login [--reauth] [--wait] [--timeout <duration>] [--controller-only] [--json]")
 		}
 	}
 	startCtx, startCancel := context.WithTimeout(context.Background(), 75*time.Second)
@@ -339,6 +342,11 @@ func fenLoginCommand(args []string, output io.Writer) error {
 		return err
 	}
 	client := control.Client{Socket: socket}
+	if controllerOnly {
+		if err = client.Call(startCtx, "settings.set", map[string]any{"controller_only": true}, nil); err != nil {
+			return err
+		}
+	}
 	params := map[string]any{}
 	if reauth {
 		params["reauthenticate"] = true
@@ -408,7 +416,7 @@ Usage: fen [attach [session-id]]
   fen update [status | check | auto [on|off]]
   fen telemetry [status|on|off]
   fen daemon start|stop|status|run
-  fen login [--reauth] [--wait] [--timeout <duration>]
+  fen login [--reauth] [--wait] [--timeout <duration>] [--controller-only]
   fen status | logout | agents | account | billing
   fen workspaces [--local] | threads <workspace> [--local]
   fen session create|steer|status|output|answer|stop|retry|done [--json]

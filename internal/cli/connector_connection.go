@@ -16,6 +16,9 @@ import (
 )
 
 func (s *daemonServices) dialResidentRelay(ctx context.Context, epoch uint64, runtimeID, device string, port int) (net.Conn, error) {
+	if s.isControllerOnly() {
+		return nil, errControllerOnly
+	}
 	s.mu.Lock()
 	valid := s.epoch == epoch && s.ctx != nil && s.ctx.Err() == nil && s.config.RuntimeID == runtimeID
 	channel := s.channel
@@ -69,6 +72,9 @@ func (s *daemonServices) dialResidentRelay(ctx context.Context, epoch uint64, ru
 }
 
 func (s *daemonServices) bootstrapLink(ctx context.Context, epoch uint64, runtimeID string, request localssh.LinkBootstrap) (localssh.LinkBootstrapResult, error) {
+	if s.isControllerOnly() {
+		return localssh.LinkBootstrapResult{}, errControllerOnly
+	}
 	// Wait locally for the shared resident published by preparation. This does
 	// not create another SSH connection or issue speculative remote commands.
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -209,6 +215,9 @@ func (channel *terminalChannel) borrowSSH(ctx context.Context) (*ssh.Client, err
 }
 
 func (s *daemonServices) connectorHealthOperation(ctx context.Context, epoch uint64, runtimeID, kind string, health localssh.LinkHealth) (json.RawMessage, error) {
+	if s.isControllerOnly() {
+		return nil, errControllerOnly
+	}
 	s.mu.Lock()
 	valid := s.epoch == epoch && s.config.RuntimeID == runtimeID && s.ctx != nil && s.ctx.Err() == nil
 	channel := s.channel

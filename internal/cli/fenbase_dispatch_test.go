@@ -36,7 +36,7 @@ func TestFenDisabledCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const loginUsage = "usage: fen login [--reauth] [--wait] [--timeout <duration>] [--json]\n"
+	const loginUsage = "usage: fen login [--reauth] [--wait] [--timeout <duration>] [--controller-only] [--json]\n"
 	const attachUsage = "usage: fen [attach [session-id]]\n"
 	cases := []struct {
 		args, output string

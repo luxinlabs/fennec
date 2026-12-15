@@ -326,6 +326,7 @@ func registerControlApplication(ctx context.Context, services *daemonServices, e
 	controller.Additional["settings.set"] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 		prevPreset := effectivePermissionPreset(settings.snapshot().(desktopPreferences))
 		prevFenbase := settings.fenbaseEnabled()
+		prevControllerOnly := settings.controllerOnlyEnabled()
 		_, err := settings.update(ctx, raw, func() error {
 			env := runta.ActiveEnvironment(home)
 			if manager.Endpoint() != env.API {
@@ -351,6 +352,9 @@ func registerControlApplication(ctx context.Context, services *daemonServices, e
 		})
 		if err != nil {
 			return nil, err
+		}
+		if nextControllerOnly := settings.controllerOnlyEnabled(); nextControllerOnly != prevControllerOnly {
+			services.syncControllerOnly(nextControllerOnly)
 		}
 		if nextFenbase := settings.fenbaseEnabled(); nextFenbase != prevFenbase && fenbase != nil {
 			fenbase.syncEnabled()

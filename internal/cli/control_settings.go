@@ -75,6 +75,9 @@ type desktopPreferences struct {
 	// Fenbase enables the experimental Fenbase developer feature in the daemon.
 	// Off by default; persisted locally in settings.json (FEN-1323).
 	Fenbase bool `json:"fenbase,omitempty"`
+	// ControllerOnly skips starting the local SSH connector so runtime agents
+	// cannot exec, sftp or port-forward back to this device.
+	ControllerOnly bool `json:"controller_only,omitempty"`
 	// AgentsWrapped is retained for older preference files; NoAgentsWrapped
 	// persists turning the menu bar entry off in Settings (on by default).
 	// WrappedReadConsent remembers its required consent to read local logs.
@@ -445,6 +448,29 @@ func (s *desktopSettings) fenbaseEnabled() bool {
 	return s.value.Fenbase
 }
 
+func (s *desktopSettings) controllerOnlyEnabled() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.value.ControllerOnly
+}
+
+func controllerOnlyFromHome(home string) bool {
+	if home == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".config/fennec/settings.json"))
+	if err != nil {
+		return false
+	}
+	var prefs struct {
+		ControllerOnly bool `json:"controller_only"`
+	}
+	return json.Unmarshal(raw, &prefs) == nil && prefs.ControllerOnly
+}
+
 // Keep persistence and reconciliation ordering consistent for concurrent clients.
 // Otherwise two writers can both observe the old mode and the second can skip
 // reconciliation even though it reverses the first writer's choice.
@@ -491,6 +517,7 @@ func (s *desktopSettings) set(importing bool) control.Handler {
 			GetStartedDone   *bool           `json:"get_started_done"`
 			FennecDesktop    *bool           `json:"fennec_desktop"`
 			Fenbase          *bool           `json:"fenbase"`
+			ControllerOnly   *bool           `json:"controller_only"`
 			AgentsWrapped    *bool           `json:"agents_wrapped"`
 			WrappedConsent   *bool           `json:"wrapped_read_consent"`
 			WrappedSeen      *bool           `json:"wrapped_seen"`
@@ -564,6 +591,9 @@ func (s *desktopSettings) set(importing bool) control.Handler {
 		}
 		if request.Fenbase != nil && !importing {
 			next.Fenbase = *request.Fenbase
+		}
+		if request.ControllerOnly != nil && !importing {
+			next.ControllerOnly = *request.ControllerOnly
 		}
 		if request.SSHNoDelay != nil && !importing {
 			next.NoSSHNoDelay = !*request.SSHNoDelay

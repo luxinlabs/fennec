@@ -53,6 +53,7 @@ func (s *daemonServices) quiesceCloud(ctx context.Context, owner, runtimeID stri
 		s.brokerRunning = false
 		s.brokerReady = false
 		s.connectorReady = false
+		s.connectorCancel = nil
 		s.connectorAddress = ""
 		s.connectorInput = nil
 		s.config.PreparedSSH = nil

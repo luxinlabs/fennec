@@ -79,6 +79,9 @@ func Run(arguments []string, output io.Writer) error {
 		}
 		return runUninstallWorker(arguments[1])
 	case localssh.GitCredentialRelayCommand:
+		if home, err := os.UserHomeDir(); err == nil && controllerOnlyFromHome(home) {
+			return errControllerOnly
+		}
 		return localssh.RunGitCredentialRelay(arguments[1:], os.Stdin, output)
 	case "describe-control":
 		return describeControl(output)
@@ -345,6 +348,13 @@ func Run(arguments []string, output io.Writer) error {
 		if len(arguments) != 1 {
 			return errors.New("link-runtime takes no arguments")
 		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		if controllerOnlyFromHome(home) {
+			return errControllerOnly
+		}
 		var input struct {
 			Token string `json:"token"`
 			localssh.LinkConfig
@@ -355,10 +365,6 @@ func Run(arguments []string, output io.Writer) error {
 		}
 		if input.Token == "" {
 			return errors.New("token required")
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
 		}
 		input.Directory = filepath.Join(home, ".config", "fennec", "ssh")
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -424,6 +430,9 @@ func Run(arguments []string, output io.Writer) error {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return err
+		}
+		if controllerOnlyFromHome(home) {
+			return errControllerOnly
 		}
 		flags := flag.NewFlagSet("connector", flag.ContinueOnError)
 		requireApproval := flags.Bool("require-approval", true, "require one-shot command approval")

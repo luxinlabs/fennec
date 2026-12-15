@@ -36,6 +36,7 @@ func desktopSettingsResponse(home string, prefs desktopPreferences, summary audi
 		"onboarding_runtime_id": prefs.OnboardingRuntimes[env.Name],
 		"fennec_desktop":        prefs.FennecDesktop,
 		"fenbase":               prefs.Fenbase,
+		"controller_only":       prefs.ControllerOnly,
 		"fenbase_hosted_create": prefs.Fenbase && fenbaseHostedCreateEnabled,
 		"agents_wrapped":        wrappedGOOS == "darwin" && !prefs.NoAgentsWrapped, "wrapped_read_consent": prefs.WrappedReadConsent,
 		// wrapped_seen turns the gift icon to its line style: only a generated

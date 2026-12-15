@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fennec/internal/account"
 	"fennec/internal/agent"
 	"fennec/internal/audit"
@@ -89,6 +90,7 @@ type daemonServices struct {
 	// liveCredentials is the running native credential sync, for an
 	// explicit import to resend an agent's sign-in at once (FEN-1264).
 	liveCredentials       *credentialSync
+	connectorCancel       context.CancelFunc
 	connectorAddress      string
 	connectorInput        *io.PipeWriter
 	decisionMu            sync.Mutex
@@ -221,6 +223,10 @@ func (s *daemonServices) initialize(lifecycle context.Context, computer cloudCom
 	s.hookLeases = map[string]hookLease{}
 	s.approvalOrder = nil
 	s.status = map[string]string{"stage": "connecting"}
+	controllerOnly := s.isControllerOnly()
+	if controllerOnly {
+		s.status = map[string]string{"stage": "disabled", "detail": "controller-only"}
+	}
 	s.coverage = map[string]string{}
 	s.entryQueue = make(chan string, 8)
 	s.entryPending = map[string]bool{}
@@ -232,13 +238,15 @@ func (s *daemonServices) initialize(lifecycle context.Context, computer cloudCom
 	s.syncMigrationCancel = nil
 	s.brokerReady = false
 	s.connectorReady = false
+	s.connectorCancel = nil
 	s.connectorAddress = ""
 	s.connectorInput = nil
 	s.linkAddress = ""
 	s.linkCancel = nil
+	if !controllerOnly {
+		s.startConnectorLocked()
+	}
 	s.mu.Unlock()
-	s.workers.Add(1)
-	go func() { defer s.workers.Done(); s.runConnector(ctx, epoch) }()
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); s.runEntryRepair(ctx, epoch) }()
 	s.workers.Add(1)
@@ -415,6 +423,9 @@ func (s *daemonServices) runtimeEvent(epoch uint64, event map[string]json.RawMes
 	}
 	switch kind {
 	case "connector_ready":
+		if s.isControllerOnly() {
+			return
+		}
 		s.connectorReady = true
 		s.startLinkLocked()
 	case "runtime_progress":
@@ -543,6 +554,60 @@ func (s *daemonServices) reconcileSelectionLocked() {
 		}
 	}
 }
+
+var errControllerOnly = errors.New("this device is controller-only")
+
+func deviceMode(controllerOnly bool) string {
+	if controllerOnly {
+		return "controller-only"
+	}
+	return "default"
+}
+
+func (s *daemonServices) isControllerOnly() bool {
+	if s.settings != nil {
+		return s.settings.controllerOnlyEnabled()
+	}
+	return controllerOnlyFromHome(s.home)
+}
+
+func (s *daemonServices) startConnectorLocked() {
+	if s.ctx == nil || s.ctx.Err() != nil || s.connectorCancel != nil {
+		return
+	}
+	connCtx, cancel := context.WithCancel(s.ctx)
+	s.connectorCancel = cancel
+	epoch := s.epoch
+	s.workers.Add(1)
+	go func() { defer s.workers.Done(); s.runConnector(connCtx, epoch) }()
+}
+
+func (s *daemonServices) syncControllerOnly(enabled bool) {
+	s.mu.Lock()
+	if s.ctx == nil || s.ctx.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	if enabled {
+		cancel := s.connectorCancel
+		s.connectorCancel = nil
+		if s.linkCancel != nil {
+			s.linkCancel()
+			s.linkCancel = nil
+		}
+		s.linkAddress = ""
+		s.status = map[string]string{"stage": "disabled", "detail": "controller-only"}
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		return
+	}
+	s.status = map[string]string{"stage": "connecting"}
+	s.startConnectorLocked()
+	s.mu.Unlock()
+}
+
 func (s *daemonServices) runConnector(ctx context.Context, epoch uint64) {
 	delay := time.Second
 	for ctx.Err() == nil {
@@ -615,16 +680,18 @@ func (s *daemonServices) runConnector(ctx context.Context, epoch uint64) {
 		writer.Close()
 		input.Close()
 		s.mu.Lock()
-		s.connectorInput = nil
-		s.permissions = nil
-		s.relayDrain = nil
-		s.connectorAddress = ""
-		s.approvals = map[string]localssh.Event{}
-		s.approvalOrder = nil
-		if s.linkCancel != nil {
-			s.linkCancel()
+		if s.connectorInput == writer {
+			s.connectorInput = nil
+			s.permissions = nil
+			s.relayDrain = nil
+			s.connectorAddress = ""
+			s.approvals = map[string]localssh.Event{}
+			s.approvalOrder = nil
+			if s.linkCancel != nil {
+				s.linkCancel()
+			}
+			s.linkAddress = ""
 		}
-		s.linkAddress = ""
 		s.mu.Unlock()
 		timer := time.NewTimer(delay)
 		select {
@@ -646,7 +713,7 @@ func (s *daemonServices) relayPauseLocked() *localssh.RuntimePause {
 	return s.relayPause
 }
 func (s *daemonServices) startLinkLocked() {
-	if !s.connectorReady || s.connectorAddress == "" || s.config.RuntimeID == "" || s.linkAddress == s.connectorAddress {
+	if s.isControllerOnly() || !s.connectorReady || s.connectorAddress == "" || s.config.RuntimeID == "" || s.linkAddress == s.connectorAddress {
 		return
 	}
 	if s.linkCancel != nil {
@@ -765,10 +832,16 @@ func (s *daemonServices) startLinkLocked() {
 }
 func (s *daemonServices) snapshot() any {
 	account := s.account.Snapshot()
+	controllerOnly := s.isControllerOnly()
+	mode := deviceMode(controllerOnly)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if account.Epoch != s.epoch {
-		return map[string]any{"broker_ready": false, "approvals": []localssh.Event{}, "prepared_before": s.preparedBefore()}
+		state := map[string]any{"mode": mode, "broker_ready": false, "approvals": []localssh.Event{}, "prepared_before": s.preparedBefore()}
+		if controllerOnly {
+			state["connector"] = map[string]string{"stage": "disabled", "detail": "controller-only"}
+		}
+		return state
 	}
 	approvals := []localssh.Event{}
 	for _, id := range s.approvalOrder {
@@ -777,8 +850,13 @@ func (s *daemonServices) snapshot() any {
 		}
 	}
 	status := map[string]string{}
-	for k, v := range s.status {
-		status[k] = v
+	if controllerOnly {
+		status["stage"] = "disabled"
+		status["detail"] = "controller-only"
+	} else {
+		for k, v := range s.status {
+			status[k] = v
+		}
 	}
 	coverage := map[string]string{}
 	for k, v := range s.coverage {
@@ -793,12 +871,15 @@ func (s *daemonServices) snapshot() any {
 			}
 		}
 	}
-	state := map[string]any{"broker_ready": s.brokerReady, "selection_known": s.config.RuntimeID != "", "selected": selected, "active": active, "connector": status, "approvals": approvals, "coverage": coverage}
+	state := map[string]any{"mode": mode, "broker_ready": s.brokerReady, "selection_known": s.config.RuntimeID != "", "selected": selected, "active": active, "connector": status, "approvals": approvals, "coverage": coverage}
 	state["prepared_before"] = s.preparedBefore()
 	// Session lists are fetched independently through sessions.list.
 	return state
 }
 func (s *daemonServices) decide(ctx context.Context, raw json.RawMessage) (any, error) {
+	if s.isControllerOnly() {
+		return nil, &control.Fault{Code: "controller_only", Message: errControllerOnly.Error()}
+	}
 	_, _, epoch, authorized := s.account.Session()
 	if !authorized {
 		return nil, &control.Fault{Code: "login_required", Message: "Sign in first"}

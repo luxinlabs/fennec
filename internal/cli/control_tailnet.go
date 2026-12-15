@@ -50,6 +50,9 @@ func (s *daemonServices) tailnetHandlers() map[string]control.Handler {
 			if json.Unmarshal(raw, &request) != nil || request.Validate(false) != nil {
 				return nil, &control.Fault{Code: "invalid_params", Message: "Choose a computer"}
 			}
+			if request.ID == tailnet.ThisMac && s.isControllerOnly() {
+				return nil, &control.Fault{Code: "controller_only", Message: errControllerOnly.Error()}
+			}
 			if _, err := s.tailnetCall(ctx, cloudops.Operation{Kind: "tailnet_primary", Tailnet: &tailnet.Request{ID: request.ID}}, 15*time.Second); err != nil {
 				return nil, err
 			}
@@ -63,6 +66,9 @@ func (s *daemonServices) tailnetHandlers() map[string]control.Handler {
 			}
 			if json.Unmarshal(raw, &request) != nil {
 				return nil, &control.Fault{Code: "invalid_params", Message: "Choose on or off"}
+			}
+			if request.Work && s.isControllerOnly() {
+				return nil, &control.Fault{Code: "controller_only", Message: errControllerOnly.Error()}
 			}
 			if _, err := s.tailnetCall(ctx, cloudops.Operation{Kind: "tailnet_this_mac", Tailnet: &tailnet.Request{ID: tailnet.ThisMac, Work: request.Work}}, 15*time.Second); err != nil {
 				return nil, err

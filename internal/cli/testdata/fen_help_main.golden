@@ -8,7 +8,7 @@ Usage: fen [attach [session-id]]
   fen update [status | check | auto [on|off]]
   fen telemetry [status|on|off]
   fen daemon start|stop|status|run
-  fen login [--reauth] [--wait] [--timeout <duration>]
+  fen login [--reauth] [--wait] [--timeout <duration>] [--controller-only]
   fen status | logout | agents | account | billing
   fen workspaces [--local] | threads <workspace> [--local]
   fen session create|steer|status|output|answer|stop|retry|done [--json]
