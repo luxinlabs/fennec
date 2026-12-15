@@ -84,7 +84,7 @@ func TestRemovedApplicationWithoutOriginalFailsWithoutRecursion(t *testing.T) {
 	cmd.Env = []string{"PATH=" + shims}
 	output, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() != 127 || !strings.Contains(string(output), "Reinstall") {
+	if !ok || exit.ExitCode() != 127 || !strings.Contains(string(output), "codex: command not found.") || strings.Contains(strings.ToLower(string(output)), "reinstall") {
 		t.Fatal(string(output), err)
 	}
 }
@@ -147,5 +147,121 @@ func TestRemovedApplicationShimFallsBackToCallerPATH(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "Running locally") {
 		t.Fatalf("expected local fallback notice, got stderr=%q", stderr.String())
+	}
+}
+
+func TestRemovedApplicationEntryFallsBackToCallerPATH(t *testing.T) {
+	root := t.TempDir()
+	daemon := filepath.Join(root, "Fennec.app", "fen")
+	if err := os.MkdirAll(filepath.Dir(daemon), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemon, []byte("#!/bin/sh\nexit 91\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	entryDir := filepath.Join(root, "entry-bin")
+	origDir := filepath.Join(root, "old-orig")
+	staleShims := filepath.Join(root, "stale-shims")
+	userBin := filepath.Join(root, "user-bin")
+	for _, dir := range []string{entryDir, origDir, staleShims, userBin} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origTarget := filepath.Join(origDir, "kimi-old")
+	if err := os.WriteFile(origTarget, []byte("#!/bin/sh\nexit 5\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(entryDir, "kimi")
+	if err := os.Symlink(origTarget, entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallEntry(entry, daemon, "kimi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleShims, "kimi"), []byte("#!/bin/sh\n# Fennec managed launcher v1\nexit 88\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userBin, "kimi"), []byte("#!/bin/sh\nprintf 'real-entry-kimi:%s\\n' \"$*\"\nexit 19\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(filepath.Dir(daemon))
+	_ = os.Remove(origTarget)
+
+	cmd := exec.Command(entry, "alpha", "beta")
+	cmd.Env = []string{"PATH=" + entryDir + ":" + staleShims + ":" + userBin + ":/usr/bin:/bin"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 19 {
+		t.Fatalf("expected exit 19 from real kimi, got err=%v stderr=%q out=%q", err, stderr.String(), string(out))
+	}
+	if string(out) != "real-entry-kimi:alpha beta\n" {
+		t.Fatalf("unexpected stdout: %q", string(out))
+	}
+	if !strings.Contains(stderr.String(), "Running locally") {
+		t.Fatalf("expected local fallback notice, got stderr=%q", stderr.String())
+	}
+
+	failCmd := exec.Command(entry)
+	failCmd.Env = []string{"PATH=" + entryDir + ":" + staleShims}
+	failOut, failErr := failCmd.CombinedOutput()
+	failExit, ok := failErr.(*exec.ExitError)
+	if !ok || failExit.ExitCode() != 127 || !strings.Contains(string(failOut), "kimi: command not found.") || strings.Contains(strings.ToLower(string(failOut)), "reinstall") {
+		t.Fatalf("unexpected missing-target fallback: err=%v out=%q", failErr, string(failOut))
+	}
+}
+
+func TestRemovedApplicationFenShimFallsBackToCallerPATH(t *testing.T) {
+	root := t.TempDir()
+	daemon := filepath.Join(root, "Fennec.app", "fen")
+	if err := os.MkdirAll(filepath.Dir(daemon), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemon, []byte("#!/bin/sh\nexit 91\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shims := filepath.Join(root, "shims")
+	if err := InstallShims(shims, daemon, ""); err != nil {
+		t.Fatal(err)
+	}
+	staleShims := filepath.Join(root, "stale-shims")
+	userBin := filepath.Join(root, "user-bin")
+	for _, dir := range []string{staleShims, userBin} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(staleShims, "fen"), []byte("#!/bin/sh\n# Fennec managed launcher v1\nexit 88\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userBin, "fen"), []byte("#!/bin/sh\nprintf 'real-fen:%s\\n' \"$*\"\nexit 21\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(filepath.Dir(daemon))
+
+	cmd := exec.Command(filepath.Join(shims, "fen"), "version")
+	cmd.Env = []string{"PATH=" + shims + ":" + staleShims + ":" + userBin + ":/usr/bin:/bin"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 21 {
+		t.Fatalf("expected exit 21 from real fen, got err=%v stderr=%q out=%q", err, stderr.String(), string(out))
+	}
+	if string(out) != "real-fen:version\n" {
+		t.Fatalf("unexpected stdout: %q", string(out))
+	}
+	if !strings.Contains(stderr.String(), "Running locally") {
+		t.Fatalf("expected local fallback notice, got stderr=%q", stderr.String())
+	}
+
+	failCmd := exec.Command(filepath.Join(shims, "fen"))
+	failCmd.Env = []string{"PATH=" + shims + ":" + staleShims}
+	failOut, failErr := failCmd.CombinedOutput()
+	failExit, ok := failErr.(*exec.ExitError)
+	if !ok || failExit.ExitCode() != 127 || !strings.Contains(string(failOut), "fen: command not found.") || strings.Contains(strings.ToLower(string(failOut)), "reinstall") {
+		t.Fatalf("unexpected missing-fen fallback: err=%v out=%q", failErr, string(failOut))
 	}
 }

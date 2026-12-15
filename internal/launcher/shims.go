@@ -95,13 +95,10 @@ func installShims(directory, executable string, wanted map[string]bool, prune bo
 				return err
 			}
 			original := ""
-			var removedFallback string
 			if Supported[agent] {
 				original, _ = ResolveOriginal(agent, paths, directory, executable)
-				removedFallback = removedShimFallback(executable, original, directory, agents.BinaryName(agent))
-			} else {
-				removedFallback = removedApplicationFallback(executable, original)
 			}
+			removedFallback := removedShimFallback(executable, original, directory, agents.BinaryName(agent))
 			script := "#!/bin/sh\n" + marker + passthroughFallback(original) + removedFallback + "exec " + quote(executable) + dispatch + " \"$@\"\n"
 			file, err := os.CreateTemp(directory, ".shim-")
 			if err != nil {
@@ -139,6 +136,10 @@ func installShims(directory, executable string, wanted map[string]bool, prune bo
 // so a working native CLI installed later or outside the daemon's search path
 // is never blocked with exit 127.
 func removedShimFallback(daemon, target, shimDir, binaryName string) string {
+	return removedPathFallback(daemon, target, shimDir, binaryName, false)
+}
+
+func removedPathFallback(daemon, target, shimDir, binaryName string, skipEntries bool) string {
 	quote := func(value string) string {
 		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 	}
@@ -146,32 +147,46 @@ func removedShimFallback(daemon, target, shimDir, binaryName string) string {
 	if target != "" {
 		script += " if [ -x " + quote(target) + " ]; then\n  printf '%s\\n' 'Fennec is no longer installed here. Running locally.' >&2\n  unset FENNEC_LAUNCH_MODE\n  exec " + quote(target) + " \"$@\"\n fi\n"
 	}
-	script += " fennec_rest=${PATH-}\n" +
-		" while [ -n \"$fennec_rest\" ]; do\n" +
-		"  case \"$fennec_rest\" in\n" +
-		"   *:*) fennec_dir=${fennec_rest%%:*}; fennec_rest=${fennec_rest#*:} ;;\n" +
-		"   *) fennec_dir=$fennec_rest; fennec_rest='' ;;\n" +
-		"  esac\n" +
-		"  case \"$fennec_dir\" in\n" +
-		"   /*) ;;\n" +
-		"   *) continue ;;\n" +
-		"  esac\n" +
-		"  [ \"$fennec_dir\" = " + quote(shimDir) + " ] && continue\n" +
-		"  fennec_cand=\"$fennec_dir/\"" + quote(binaryName) + "\n" +
-		"  if [ -f \"$fennec_cand\" ] && [ -x \"$fennec_cand\" ]; then\n" +
-		"   fennec_hdr=$(LC_ALL=C /bin/dd bs=64 count=1 < \"$fennec_cand\" 2>/dev/null || LC_ALL=C dd bs=64 count=1 < \"$fennec_cand\" 2>/dev/null || true)\n" +
-		"   case \"$fennec_hdr\" in\n" +
-		"    *'# Fennec managed launcher v1'*) continue ;;\n" +
-		"   esac\n" +
-		"   printf '%s\\n' 'Fennec is no longer installed here. Running locally.' >&2\n" +
-		"   unset FENNEC_LAUNCH_MODE\n" +
-		"   exec \"$fennec_cand\" \"$@\"\n" +
-		"  fi\n" +
-		" done\n" +
-		" printf '%s\\n' 'Fennec is no longer installed here. Reinstall Fennec or the original agent.' >&2\n" +
+	if binaryName != "" {
+		skipDir := ""
+		if shimDir != "" {
+			skipDir = "  [ \"$fennec_dir\" = " + quote(shimDir) + " ] && continue\n"
+		}
+		skipCase := "    *'# Fennec managed launcher v1'*) continue ;;\n"
+		if skipEntries {
+			skipCase = "    *'# Fennec managed launcher v1'*|*'# Fennec managed entry v1'*) continue ;;\n"
+		}
+		script += " fennec_rest=${PATH-}\n" +
+			" while [ -n \"$fennec_rest\" ]; do\n" +
+			"  case \"$fennec_rest\" in\n" +
+			"   *:*) fennec_dir=${fennec_rest%%:*}; fennec_rest=${fennec_rest#*:} ;;\n" +
+			"   *) fennec_dir=$fennec_rest; fennec_rest='' ;;\n" +
+			"  esac\n" +
+			"  case \"$fennec_dir\" in\n" +
+			"   /*) ;;\n" +
+			"   *) continue ;;\n" +
+			"  esac\n" +
+			skipDir +
+			"  fennec_cand=\"$fennec_dir/\"" + quote(binaryName) + "\n" +
+			"  if [ -f \"$fennec_cand\" ] && [ -x \"$fennec_cand\" ]; then\n" +
+			"   fennec_hdr=$(LC_ALL=C /bin/dd bs=64 count=1 < \"$fennec_cand\" 2>/dev/null || LC_ALL=C dd bs=64 count=1 < \"$fennec_cand\" 2>/dev/null || true)\n" +
+			"   case \"$fennec_hdr\" in\n" +
+			skipCase +
+			"   esac\n" +
+			"   printf '%s\\n' 'Fennec is no longer installed here. Running locally.' >&2\n" +
+			"   unset FENNEC_LAUNCH_MODE\n" +
+			"   exec \"$fennec_cand\" \"$@\"\n" +
+			"  fi\n" +
+			" done\n"
+	}
+	missing := "Fennec is no longer installed here."
+	if binaryName != "" {
+		missing = "Fennec is no longer installed here. " + binaryName + ": command not found."
+	}
+	return script +
+		" printf '%s\\n' " + quote(missing) + " >&2\n" +
 		" exit 127\n" +
 		"fi\n"
-	return script
 }
 
 // EnabledAgents is configuration, not a readiness claim. An enabled agent with
