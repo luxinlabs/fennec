@@ -95,7 +95,7 @@ func fenControlCommand(arguments []string, output io.Writer) (bool, error) {
 		if len(args) != 1 {
 			return true, fmt.Errorf("usage: fen status [--json]")
 		}
-		method = "state.get"
+		return true, fenStatusCommand(jsonOutput, output, os.Stderr)
 	case "settings":
 		if len(args) == 1 {
 			method = "settings.get"
