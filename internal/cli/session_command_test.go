@@ -520,3 +520,17 @@ func TestSessionOutputOmitsTextWhenResultUnreadable(t *testing.T) {
 		t.Fatalf("unexpected text key: %s", output.String())
 	}
 }
+
+func TestSessionCommandTimeoutExit5(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	client := serveBoardForTest(t, map[string]control.Handler{
+		"board.call": func(context.Context, json.RawMessage) (any, error) { <-release; return nil, nil },
+	})
+	err := runSessionCommand([]string{"steer", "--project", "p", "--number", "1", "--body", "text", "--timeout", "50ms", "--json"}, strings.NewReader(""), io.Discard, func(ctx context.Context, method string, params map[string]any, into any) error {
+		return callSessionControl(ctx, client, method, params, into)
+	})
+	if ExitCode(err) != 5 || !strings.Contains(err.Error(), `"code":"timeout"`) {
+		t.Fatalf("steer timeout: %v (exit %d)", err, ExitCode(err))
+	}
+}

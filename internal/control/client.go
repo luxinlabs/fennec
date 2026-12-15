@@ -32,6 +32,9 @@ func (client Client) Call(ctx context.Context, method string, params any, result
 		if err == nil {
 			return nil
 		}
+		if ctx.Err() != nil && !isFault(err) {
+			return ctx.Err()
+		}
 		if ctx.Err() != nil || method == "daemon.ping" || method == "daemon.drain" {
 			return err
 		}

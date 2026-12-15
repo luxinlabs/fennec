@@ -202,3 +202,25 @@ func TestBoardCallsFollowTheRequestedTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestClientCallReturnsContextErrorOnDeadline(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	path := testServer(t, map[string]Handler{
+		"slow": func(context.Context, json.RawMessage) (any, error) { <-release; return nil, nil },
+		"denied": func(context.Context, json.RawMessage) (any, error) {
+			return nil, &Fault{Code: "denied", Message: "denied"}
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := (Client{Socket: path}).Call(ctx, "slow", nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow call: got %v, want DeadlineExceeded", err)
+	}
+	faultCtx, faultCancel := context.WithTimeout(context.Background(), time.Second)
+	defer faultCancel()
+	var fault *Fault
+	if err := (Client{Socket: path}).Call(faultCtx, "denied", nil, nil); !errors.As(err, &fault) || fault.Code != "denied" {
+		t.Fatalf("normal fault: got %v, want denied fault", err)
+	}
+}
