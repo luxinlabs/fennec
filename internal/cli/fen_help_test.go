@@ -6,7 +6,7 @@ import (
 )
 
 func TestHelpListsCloudAndVersionOnce(t *testing.T) {
-	for _, want := range []string{"fen --version", "fen cloud status", "fen cloud byoc", "deploy <[user@]server>"} {
+	for _, want := range []string{"fen --version", "fen uninstall", "fen cloud status", "fen cloud byoc", "deploy <[user@]server>"} {
 		if !strings.Contains(fenControlHelp, want) {
 			t.Errorf("fen --help does not mention %q", want)
 		}

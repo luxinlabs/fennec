@@ -45,14 +45,27 @@ func TestDevelopmentUninstallKeepsRepositoryAndNativeCredentials(t *testing.T) {
 	for _, path := range plan.Data {
 		os.MkdirAll(filepath.Dir(path), 0700)
 	}
-	owned := filepath.Join(home, ".config/fennec/settings.json")
-	os.MkdirAll(filepath.Dir(owned), 0700)
-	os.WriteFile(owned, []byte(`{"fixture":true}`), 0600)
+	config := filepath.Join(home, ".config/fennec/settings.json")
+	os.MkdirAll(filepath.Dir(config), 0700)
+	os.WriteFile(config, []byte(`{"fixture":true}`), 0600)
+	share := filepath.Join(home, ".local/share/fennec/state")
+	os.MkdirAll(filepath.Dir(share), 0700)
+	os.WriteFile(share, []byte("state"), 0600)
 	if err := plan.RemoveData(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(owned); !os.IsNotExist(err) {
+	if _, err := os.Stat(share); !os.IsNotExist(err) {
 		t.Fatal("Fennec data was not removed")
+	}
+	if _, err := os.Stat(config); err != nil {
+		t.Fatal("config was removed without purge")
+	}
+	plan.IncludeConfig()
+	if err := plan.RemoveData(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config); !os.IsNotExist(err) {
+		t.Fatal("config was not removed with purge")
 	}
 	if err := RemoveLocalApps(apps); err != nil {
 		t.Fatal(err)
@@ -133,5 +146,44 @@ func TestInstallerBackupsAreIncludedWithoutDeletingOtherApps(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Fatal("unrelated backup removed")
+	}
+}
+
+func TestStandaloneUninstallFilesAndPurge(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	fen := filepath.Join(home, ".local/bin/fen")
+	share := filepath.Join(home, ".local/share/fennec")
+	helpers := []string{filepath.Join(share, "fennec-terminal-linux-amd64"), filepath.Join(share, "fennec-terminal-linux-arm64")}
+	config := filepath.Join(home, ".config/fennec/settings.json")
+	for _, p := range append([]string{fen, config}, helpers...) {
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte("x"), 0755)
+	}
+	other := filepath.Join(home, ".local/bin/other")
+	os.WriteFile(other, []byte("x"), 0755)
+	if _, err := DiscoverLocal(home, other, nil, "", ""); err == nil {
+		t.Fatal("non-fen executable accepted")
+	}
+	if err := (LocalPlan{Home: home, Binary: fen, Files: []string{other}}).RemoveFiles(); err == nil {
+		t.Fatal("unreviewed file path accepted")
+	}
+	plan, err := DiscoverLocal(home, fen, nil, "", "")
+	if err != nil || plan.RemoveData() != nil || plan.RemoveFiles() != nil {
+		t.Fatalf("default uninstall failed: %v", err)
+	}
+	for _, gone := range append([]string{fen}, helpers...) {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s was not removed", gone)
+		}
+	}
+	if _, err := os.Stat(config); err != nil {
+		t.Fatal("config removed by default")
+	}
+	plan.IncludeConfig()
+	if err := plan.RemoveData(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config); !os.IsNotExist(err) {
+		t.Fatal("config not removed with purge")
 	}
 }

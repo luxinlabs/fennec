@@ -1,9 +1,16 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fennec/internal/control"
 	"fennec/internal/launcher"
 	"fennec/internal/uninstall"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +57,81 @@ func TestResolveUninstallExecutableMapsStableDispatcherToRegisteredBundle(t *tes
 	}
 	if plan.App != app {
 		t.Fatalf("plan.App = %q, want %q", plan.App, app)
+	}
+}
+
+func TestUninstallCommandStandaloneDefaultAndPurge(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	fen := filepath.Join(home, ".local/bin/fen")
+	share := filepath.Join(home, ".local/share/fennec")
+	helpers := []string{filepath.Join(share, "fennec-terminal-linux-amd64"), filepath.Join(share, "fennec-terminal-linux-arm64")}
+	writeInstall := func() {
+		for _, p := range append([]string{fen}, helpers...) {
+			os.MkdirAll(filepath.Dir(p), 0700)
+			os.WriteFile(p, []byte("x"), 0755)
+		}
+	}
+	writeInstall()
+	config := filepath.Join(home, ".config/fennec/settings.json")
+	os.MkdirAll(filepath.Dir(config), 0700)
+	os.WriteFile(config, []byte(`{"ok":true}`), 0600)
+
+	var out bytes.Buffer
+	if err := runUninstallCommand(nil, home, fen, &out); err == nil {
+		t.Fatal("non-interactive uninstall without --yes succeeded")
+	}
+	daemon := exec.Command("sleep", "60")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	daemonStopped := make(chan struct{})
+	go func() { _ = daemon.Wait(); close(daemonStopped) }()
+	t.Cleanup(func() { _ = daemon.Process.Kill() })
+	srvCtx, cancelSrv := context.WithCancel(context.Background())
+	t.Cleanup(cancelSrv)
+	ready := make(chan struct{})
+	go control.Serve(srvCtx, filepath.Join(home, ".config/fennec/ipc/control.sock"), map[string]control.Handler{
+		"daemon.ping": func(context.Context, json.RawMessage) (any, error) {
+			select {
+			case <-daemonStopped:
+				cancelSrv()
+				return nil, &control.Fault{Code: "daemon_unavailable", Message: "stopped"}
+			default:
+				return map[string]any{"pid": daemon.Process.Pid}, nil
+			}
+		},
+	}, func() { close(ready) })
+	<-ready
+
+	if err := runUninstallCommand([]string{"--yes"}, home, fen, &out); err != nil {
+		t.Fatalf("default uninstall: %v", err)
+	}
+	select {
+	case <-daemonStopped:
+	default:
+		t.Fatal("daemon was not stopped")
+	}
+	for _, gone := range append([]string{fen}, helpers...) {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s still present", gone)
+		}
+	}
+	if _, err := os.Stat(config); err != nil {
+		t.Fatal("config removed without --purge")
+	}
+	if got := out.String(); !strings.Contains(got, ".config/fennec") || !strings.Contains(got, "--purge") {
+		t.Fatalf("output did not mention kept config and --purge: %q", got)
+	}
+	writeInstall()
+	out.Reset()
+	if err := runUninstallCommand([]string{"--yes", "--purge"}, home, fen, &out); err != nil {
+		t.Fatalf("purge uninstall: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config/fennec")); !os.IsNotExist(err) {
+		t.Fatal("config still present after --purge")
+	}
+	if strings.Contains(out.String(), "--purge") {
+		t.Fatalf("purge output claimed config was kept: %q", out.String())
 	}
 }

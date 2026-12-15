@@ -106,6 +106,9 @@ func runUninstallWorker(path string) error {
 	if err != nil {
 		return report(err)
 	}
+	if plan.Purge {
+		current.IncludeConfig()
+	}
 	if !reflect.DeepEqual(current, plan.Local) {
 		return report(fmt.Errorf("local installation changed; review uninstall again"))
 	}
@@ -232,6 +235,9 @@ func runUninstallWorker(path string) error {
 			return nil
 		},
 		DeleteCredentials: func(ctx context.Context) error {
+			if !plan.Purge {
+				return nil
+			}
 			err := credentials.Delete(ctx)
 			if errors.Is(err, account.ErrNotFound) {
 				return nil

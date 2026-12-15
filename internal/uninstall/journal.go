@@ -14,6 +14,7 @@ type Plan struct {
 	Local       LocalPlan    `json:"local"`
 	Cloud       *CloudTarget `json:"cloud,omitempty"`
 	DeleteCloud bool         `json:"delete_cloud"`
+	Purge       bool         `json:"purge,omitempty"`
 	SourceBuild string       `json:"source_build"`
 	Expires     time.Time    `json:"expires"`
 }
@@ -82,7 +83,7 @@ func ConfirmPlan(plan Plan, request Request, now time.Time) error {
 	if plan.ID == "" || !now.Before(plan.Expires) {
 		return fmt.Errorf("uninstall preview expired; review it again")
 	}
-	if request.DeleteCloud != plan.DeleteCloud || !request.ConfirmLocal {
+	if request.DeleteCloud != plan.DeleteCloud || request.Purge != plan.Purge || !request.ConfirmLocal {
 		return fmt.Errorf("confirm the displayed uninstall plan")
 	}
 	if request.DeleteCloud && (plan.Cloud == nil || plan.Cloud.ID == "" || plan.Cloud.Owner == "" || request.ConfirmRuntime != plan.Cloud.ID) {

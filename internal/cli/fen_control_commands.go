@@ -413,6 +413,7 @@ Usage: fen [attach [session-id]]
   fen --version
   fen start
   fen install [--check] [--replace] [--destination <app-path>]
+  fen uninstall [--dry-run] [--yes] [--purge] [--delete-cloud]  (keeps ~/.config/fennec unless --purge)
   fen update [status | check | auto [on|off]]
   fen telemetry [status|on|off]
   fen daemon start|stop|status|run

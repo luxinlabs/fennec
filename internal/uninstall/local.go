@@ -16,9 +16,16 @@ type LocalPlan struct {
 	Home       string   `json:"home"`
 	App        string   `json:"app"`
 	Apps       []string `json:"apps"`
+	Binary     string   `json:"binary,omitempty"`
+	Files      []string `json:"files,omitempty"`
 	Data       []string `json:"data"`
 	ShellFiles []string `json:"shell_files"`
 	Entries    []string `json:"entries"`
+}
+
+var installHelpers = []string{
+	"fennec-terminal-linux-amd64",
+	"fennec-terminal-linux-arm64",
 }
 
 // configuration is what Fennec keeps for the user on the Mac: account,
@@ -104,7 +111,19 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 		return plan, fmt.Errorf("user home required")
 	}
 	if filepath.Base(filepath.Dir(executable)) != "MacOS" {
-		return plan, fmt.Errorf("run uninstall from the installed Fennec app")
+		info, err := os.Lstat(executable)
+		if err != nil || !info.Mode().IsRegular() || filepath.Base(executable) != "fen" {
+			return plan, fmt.Errorf("run uninstall from an installed fen binary or Fennec.app")
+		}
+		plan.Binary = executable
+		share := filepath.Clean(filepath.Join(filepath.Dir(executable), "..", "share", "fennec"))
+		plan.Files = []string{executable}
+		for _, name := range installHelpers {
+			plan.Files = append(plan.Files, filepath.Join(share, name))
+		}
+		plan.Data = []string{filepath.Join(home, ".local/share/fennec")}
+		sort.Strings(plan.Files)
+		return plan, nil
 	}
 	plan.App = filepath.Dir(filepath.Dir(filepath.Dir(executable)))
 	if id, err := BundleID(plan.App); err != nil || id != "com.runta.fennec" {
@@ -148,7 +167,9 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 		}
 	}
 	for _, relative := range localData {
-		plan.Data = append(plan.Data, filepath.Join(home, relative))
+		if relative != ".config/fennec" {
+			plan.Data = append(plan.Data, filepath.Join(home, relative))
+		}
 	}
 	for _, name := range []string{".zshenv", ".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile"} {
 		plan.ShellFiles = append(plan.ShellFiles, filepath.Join(home, name))
@@ -189,6 +210,44 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 	sort.Strings(plan.ShellFiles)
 	sort.Strings(plan.Entries)
 	return plan, nil
+}
+
+func (p *LocalPlan) IncludeConfig() {
+	config := filepath.Join(p.Home, ".config/fennec")
+	for _, existing := range p.Data {
+		if existing == config {
+			return
+		}
+	}
+	p.Data = append(p.Data, config)
+	sort.Strings(p.Data)
+}
+
+func (p LocalPlan) RemoveFiles() error {
+	if p.Binary == "" {
+		if len(p.Files) > 0 {
+			return fmt.Errorf("uninstall file path is outside Fennec's allowlist")
+		}
+		return nil
+	}
+	if !filepath.IsAbs(p.Binary) || filepath.Base(p.Binary) != "fen" {
+		return fmt.Errorf("invalid fen binary path")
+	}
+	share := filepath.Clean(filepath.Join(filepath.Dir(p.Binary), "..", "share", "fennec"))
+	allowed := map[string]bool{p.Binary: true}
+	for _, name := range installHelpers {
+		allowed[filepath.Join(share, name)] = true
+	}
+	for _, path := range p.Files {
+		if !allowed[path] {
+			return fmt.Errorf("uninstall file path is outside Fennec's allowlist")
+		}
+	}
+	if err := removeLocalPaths(p.Files); err != nil {
+		return err
+	}
+	_ = os.Remove(share)
+	return nil
 }
 
 // Data removal is limited to the reviewed allowlist. Never follow a symlink in

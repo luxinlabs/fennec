@@ -51,7 +51,7 @@ func fileSHA(path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
-func uninstallPreview(ctx context.Context, home, executable string, cloud bool, token string) (uninstall.Plan, error) {
+func uninstallPreview(ctx context.Context, home, executable string, cloud, purge bool, token string) (uninstall.Plan, error) {
 	var plan uninstall.Plan
 	var pending *uninstall.Record
 	if uninstall.Pending(home) {
@@ -66,6 +66,9 @@ func uninstallPreview(ctx context.Context, home, executable string, cloud bool, 
 	if err != nil {
 		return plan, err
 	}
+	if purge {
+		local.IncludeConfig()
+	}
 	if err := validateLocalUninstall(local); err != nil {
 		return plan, err
 	}
@@ -77,7 +80,7 @@ func uninstallPreview(ctx context.Context, home, executable string, cloud bool, 
 	if err != nil {
 		return plan, err
 	}
-	plan = uninstall.Plan{ID: hex.EncodeToString(nonce[:]), Local: local, DeleteCloud: cloud, SourceBuild: build, Expires: time.Now().Add(10 * time.Minute)}
+	plan = uninstall.Plan{ID: hex.EncodeToString(nonce[:]), Local: local, DeleteCloud: cloud, Purge: purge, SourceBuild: build, Expires: time.Now().Add(10 * time.Minute)}
 	if pending != nil {
 		plan.ResumeID = pending.Plan.ID
 		plan.DeleteCloud = pending.Plan.DeleteCloud
@@ -196,13 +199,14 @@ func installUninstallControl(home, executable string, manager *account.Manager, 
 	controller.Additional["uninstall.plan"] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 		var request struct {
 			DeleteCloud bool `json:"delete_cloud"`
+			Purge       bool `json:"purge"`
 		}
 		if json.Unmarshal(raw, &request) != nil {
 			return nil, fmt.Errorf("invalid uninstall options")
 		}
 		_, principal, _, _ := manager.Session()
 		token, _ := principal.RuntaToken()
-		plan, err := uninstallPreview(ctx, home, executable, request.DeleteCloud, token)
+		plan, err := uninstallPreview(ctx, home, executable, request.DeleteCloud, request.Purge, token)
 		if err != nil {
 			return nil, err
 		}
@@ -400,19 +404,44 @@ func resolveUninstallExecutable(home, executable string) string {
 	return executable
 }
 
+func printUninstallComplete(output io.Writer, purge bool) {
+	fmt.Fprintln(output, "Fennec uninstalled.")
+	if !purge {
+		fmt.Fprintln(output, "Kept ~/.config/fennec (pass --purge to remove it).")
+	}
+}
+
+func executeStandaloneUninstall(ctx context.Context, plan uninstall.Plan, request uninstall.Request) error {
+	home := plan.Local.Home
+	socket := filepath.Join(home, ".config/fennec/ipc/control.sock")
+	credentials := defaultBaseCredentials(home, plan.Local.Binary)
+	stop := func(ctx context.Context) error { return stopStandaloneControl(ctx, socket) }
+	noop := func(context.Context) error { return nil }
+	return uninstall.Execute(ctx, request, plan.Cloud, uninstall.Steps{
+		Quiesce: stop,
+		DeleteCloud: func(ctx context.Context, target uninstall.CloudTarget) error {
+			token, err := (&account.ScopedCredentials{Base: credentials, Scope: func() string { return runta.ActiveEnvironment(home).API }}).Read(ctx)
+			if err != nil {
+				return &control.Fault{Code: "login_required", Message: "Sign in before deleting the cloud computer"}
+			}
+			return runta.NewClient(home, token).DeleteOwnedShared(ctx, target.ID, target.Owner, target.Revision)
+		},
+		DisableLogin: noop, StopLocal: stop, RestoreCommands: noop,
+		DeleteCredentials: func(ctx context.Context) error {
+			if !plan.Purge {
+				return nil
+			}
+			if err := credentials.Delete(ctx); !errors.Is(err, account.ErrNotFound) {
+				return err
+			}
+			return nil
+		},
+		RemoveData: func(context.Context) error { return plan.Local.RemoveData() },
+		RemoveApps: func(context.Context) error { return plan.Local.RemoveFiles() },
+	})
+}
+
 func uninstallCommand(arguments []string, output io.Writer) error {
-	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
-	flags.SetOutput(output)
-	dry := flags.Bool("dry-run", false, "Preview without changing local or cloud state")
-	yes := flags.Bool("yes", false, "Confirm local uninstall")
-	cloud := flags.Bool("delete-cloud", false, "Also permanently delete the cloud computer")
-	confirm := flags.String("confirm-runtime", "", "Exact cloud computer ID to delete")
-	if err := flags.Parse(arguments); err != nil {
-		return err
-	}
-	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected uninstall arguments")
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -421,7 +450,23 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	executable = resolveUninstallExecutable(home, executable)
+	return runUninstallCommand(arguments, home, resolveUninstallExecutable(home, executable), output)
+}
+
+func runUninstallCommand(arguments []string, home, executable string, output io.Writer) error {
+	flags := flag.NewFlagSet("uninstall", flag.ContinueOnError)
+	flags.SetOutput(output)
+	dry := flags.Bool("dry-run", false, "Preview without changing local or cloud state")
+	yes := flags.Bool("yes", false, "Confirm local uninstall")
+	purge := flags.Bool("purge", false, "Also remove ~/.config/fennec")
+	cloud := flags.Bool("delete-cloud", false, "Also permanently delete the cloud computer")
+	confirm := flags.String("confirm-runtime", "", "Exact cloud computer ID to delete")
+	if err := flags.Parse(arguments); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected uninstall arguments")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	token := ""
@@ -431,15 +476,16 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 	}
 	if needsToken {
 		scoped := &account.ScopedCredentials{
-			Base:  account.HelperCredentials{Path: filepath.Join(filepath.Dir(executable), "fennec-credentials")},
+			Base:  defaultBaseCredentials(home, executable),
 			Scope: func() string { return runta.ActiveEnvironment(home).API },
 		}
+		var err error
 		token, err = scoped.Read(ctx)
 		if err != nil {
 			return fmt.Errorf("sign in before deleting the cloud computer")
 		}
 	}
-	plan, err := uninstallPreview(ctx, home, executable, *cloud, token)
+	plan, err := uninstallPreview(ctx, home, executable, *cloud, *purge, token)
 	if err != nil {
 		return err
 	}
@@ -452,12 +498,16 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 	if !plan.DeleteCloud && *confirm != "" {
 		return fmt.Errorf("--confirm-runtime requires --delete-cloud")
 	}
-	request := uninstall.Request{ConfirmLocal: *yes, DeleteCloud: plan.DeleteCloud, ConfirmRuntime: *confirm}
+	request := uninstall.Request{ConfirmLocal: *yes, DeleteCloud: plan.DeleteCloud, ConfirmRuntime: *confirm, Purge: plan.Purge}
 	if !*yes {
 		if !isTerminal(os.Stdin) {
 			return fmt.Errorf("use --dry-run to review, then --yes to uninstall")
 		}
-		fmt.Fprintln(output, "Uninstall Fennec and remove its local settings and credentials?")
+		if plan.Purge {
+			fmt.Fprintln(output, "Uninstall Fennec and remove ~/.config/fennec?")
+		} else {
+			fmt.Fprintln(output, "Uninstall Fennec? (~/.config/fennec will be kept; pass --purge to remove it)")
+		}
 		if plan.DeleteCloud {
 			fmt.Fprintf(output, "PERMANENTLY DELETE cloud computer %s (%s), including every session and file.\nType its full ID to confirm: ", plan.Cloud.Name, plan.Cloud.ID)
 		} else {
@@ -478,6 +528,13 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 	if err = uninstall.ConfirmPlan(plan, request, time.Now()); err != nil {
 		return err
 	}
+	if plan.Local.App == "" {
+		if err := executeStandaloneUninstall(ctx, plan, request); err != nil {
+			return err
+		}
+		printUninstallComplete(output, plan.Purge)
+		return nil
+	}
 	done := make(chan struct{})
 	receipt, err := startUninstallWorker(plan, request, os.Getpid(), done)
 	if err != nil {
@@ -492,7 +549,7 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 		}
 		if record.Stage == "complete" {
 			os.RemoveAll(filepath.Dir(receipt))
-			fmt.Fprintln(output, "Fennec uninstalled.")
+			printUninstallComplete(output, plan.Purge)
 			return nil
 		}
 		if record.Stage == "failed" {
@@ -503,7 +560,7 @@ func uninstallCommand(arguments []string, output io.Writer) error {
 			final, readErr := uninstall.ReadRecord(receipt)
 			if readErr == nil && final.Stage == "complete" {
 				os.RemoveAll(filepath.Dir(receipt))
-				fmt.Fprintln(output, "Fennec uninstalled.")
+				printUninstallComplete(output, plan.Purge)
 				return nil
 			}
 			if readErr == nil && final.Stage == "failed" {

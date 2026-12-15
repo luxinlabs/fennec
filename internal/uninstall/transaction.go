@@ -16,6 +16,7 @@ type Request struct {
 	DeleteCloud    bool   `json:"delete_cloud"`
 	ConfirmRuntime string `json:"confirm_runtime,omitempty"`
 	ConfirmLocal   bool   `json:"confirm_local"`
+	Purge          bool   `json:"purge,omitempty"`
 }
 type Steps struct {
 	// Quiesce must durably stop automatic runtime creation before deletion.
