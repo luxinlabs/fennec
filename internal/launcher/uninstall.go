@@ -75,7 +75,7 @@ func RemoveShellBlock(data []byte) ([]byte, error) {
 	if finish < len(text) && text[finish] == '\n' {
 		finish++
 	}
-	if a > 0 {
+	if a > 0 && (finish == len(text) || a == 1 || text[a-2] == '\n') {
 		a--
 	}
 	return []byte(text[:a] + text[finish:]), nil

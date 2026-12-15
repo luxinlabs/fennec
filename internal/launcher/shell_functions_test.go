@@ -101,24 +101,29 @@ func TestShellFunctionsLeaveUserAliases(t *testing.T) {
 	}
 }
 
-// Every zsh reads .zshenv: a non-interactive shell, as a cloud agent's local
-// command runs, resolves the agent through the shims.
-func TestZshenvCoversNonInteractiveShells(t *testing.T) {
-	home, dispatcher, _ := shellHome(t, "zsh")
-	path, _ := exec.LookPath("zsh")
-	shims := filepath.Join(home, ".local/share/fennec/shims")
-	if err := os.MkdirAll(shims, 0700); err != nil {
+// Interactive zsh always reads .zshrc; non-interactive zsh passes through, so
+// InstallShellTargets must not create or edit ~/.zshenv or write env-init.sh.
+func TestInstallShellTargetsDoesNotEditZshenv(t *testing.T) {
+	home := t.TempDir()
+	dispatcher := filepath.Join(home, "fen")
+	if err := os.WriteFile(dispatcher, []byte("#!/bin/sh\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(shims, "codex"), []byte("#!/bin/sh\necho SHIM\n"), 0755); err != nil {
+	report := InstallShellTargets(ShellTargets{Home: home, Shell: "/bin/zsh", Dispatcher: dispatcher})
+	if report.Error != "" || len(report.Written) != 1 || report.Written[0] != filepath.Join(home, ".zshrc") {
+		t.Fatalf("report %+v", report)
+	}
+	for _, untouched := range []string{".zshenv", ".local/share/fennec/env-init.sh"} {
+		if _, err := os.Lstat(filepath.Join(home, untouched)); !os.IsNotExist(err) {
+			t.Fatalf("%s should not have been created: %v", untouched, err)
+		}
+	}
+	script, err := ShellIntegrationFor("zsh", filepath.Join(home, ".local/share/fennec/shims"), dispatcher, map[string]bool{"codex": true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	report := InstallShellTargets(ShellTargets{Home: home, Shell: path, Dispatcher: dispatcher})
-	if len(report.Written) != 2 {
-		t.Fatalf("written %v", report.Written)
-	}
-	if out := strings.TrimSpace(runShell(t, home, path, "-c", "command -v codex")); out != filepath.Join(shims, "codex") {
-		t.Fatalf("non-interactive codex: %q", out)
+	if !strings.Contains(script, `[ "${precmd_functions[-1]-}" = "fennec_precmd" ] || precmd_functions=(${precmd_functions:#fennec_precmd} fennec_precmd)`) {
+		t.Fatalf("zsh precmd_functions reorder is not guarded:\n%s", script)
 	}
 }
 

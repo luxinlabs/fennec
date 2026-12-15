@@ -500,7 +500,6 @@ func executeStandaloneUninstallWithOps(ctx context.Context, plan uninstall.Plan,
 	if stopControl == nil {
 		stopControl = stopStandaloneControl
 	}
-	noop := func(context.Context) error { return nil }
 	return uninstall.Execute(ctx, request, plan.Cloud, uninstall.Steps{
 		Quiesce: func(ctx context.Context) error { return stopControl(ctx, socket) },
 		DeleteCloud: func(ctx context.Context, target uninstall.CloudTarget) error {
@@ -524,7 +523,15 @@ func executeStandaloneUninstallWithOps(ctx context.Context, plan uninstall.Plan,
 			}
 			return stopControl(ctx, socket)
 		},
-		RestoreCommands: noop,
+		RestoreCommands: func(context.Context) error {
+			for _, file := range plan.Local.ShellFiles {
+				if err := launcher.UninstallShellFile(file); err != nil {
+					return err
+				}
+			}
+			launcher.RemoveCreatedEmptyShellFiles(home)
+			return nil
+		},
 		DeleteCredentials: func(ctx context.Context) error {
 			if !plan.Purge {
 				return nil

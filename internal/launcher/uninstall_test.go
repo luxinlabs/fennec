@@ -104,3 +104,27 @@ func TestUninstallPreservesDotfilesSymlink(t *testing.T) {
 		t.Fatal("personal configuration changed")
 	}
 }
+
+func TestRemoveShellBlockPreservesAdjacentLines(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(path, []byte("export A=1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendShellSource(path, filepath.Join(home, ".local/share/fennec/shell-init.sh")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("export B=2\n")
+	_ = f.Close()
+	if err := UninstallShellFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "export A=1\nexport B=2\n" {
+		t.Fatalf("adjacent lines corrupted: %q %v", data, err)
+	}
+
+}

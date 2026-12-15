@@ -139,7 +139,7 @@ func posixFunctions(shell, shims, dispatcher string, names []string) string {
 function fennec_precmd {
   fennec_path_front
   (( ${+functions[fennec_path_front]} )) || return 0
-  precmd_functions=(${precmd_functions:#fennec_precmd} fennec_precmd)
+  [ "${precmd_functions[-1]-}" = "fennec_precmd" ] || precmd_functions=(${precmd_functions:#fennec_precmd} fennec_precmd)
 }
 precmd_functions=(${precmd_functions:#fennec_precmd} fennec_precmd)
 `)

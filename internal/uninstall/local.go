@@ -129,6 +129,11 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 			}
 		}
 		sort.Strings(plan.Data)
+		shellFiles, err := discoverShellFiles(home, zdot, xdg)
+		if err != nil {
+			return plan, err
+		}
+		plan.ShellFiles = shellFiles
 		sort.Strings(plan.Files)
 		return plan, nil
 	}
@@ -178,45 +183,54 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 			plan.Data = append(plan.Data, filepath.Join(home, relative))
 		}
 	}
+	shellFiles, err := discoverShellFiles(home, zdot, xdg)
+	if err != nil {
+		return plan, err
+	}
+	plan.ShellFiles = shellFiles
+	sort.Strings(plan.Apps)
+	sort.Strings(plan.Data)
+	sort.Strings(plan.Entries)
+	return plan, nil
+}
+
+func discoverShellFiles(home, zdot, xdg string) ([]string, error) {
+	var files []string
 	for _, name := range []string{".zshenv", ".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile"} {
-		plan.ShellFiles = append(plan.ShellFiles, filepath.Join(home, name))
+		files = append(files, filepath.Join(home, name))
 	}
 	if filepath.IsAbs(zdot) && filepath.Clean(zdot) != filepath.Clean(home) {
-		plan.ShellFiles = append(plan.ShellFiles, filepath.Join(zdot, ".zshenv"), filepath.Join(zdot, ".zshrc"))
+		files = append(files, filepath.Join(zdot, ".zshenv"), filepath.Join(zdot, ".zshrc"))
 	}
 	if xdg == "" {
 		xdg = filepath.Join(home, ".config")
 	}
 	if !filepath.IsAbs(xdg) {
-		return plan, fmt.Errorf("absolute shell config directory required")
+		return nil, fmt.Errorf("absolute shell config directory required")
 	}
-	plan.ShellFiles = append(plan.ShellFiles, filepath.Join(xdg, "fish/conf.d/fennec.fish"))
+	files = append(files, filepath.Join(xdg, "fish/conf.d/fennec.fish"))
 	if raw, err := os.ReadFile(filepath.Join(home, ".local/share/fennec/shell-files.json")); err == nil && len(raw) <= 65536 {
 		var recorded []string
 		if json.Unmarshal(raw, &recorded) == nil {
 			for _, item := range recorded {
 				cleaned := filepath.Clean(item)
 				if filepath.IsAbs(cleaned) && cleaned != string(filepath.Separator) && !strings.ContainsAny(cleaned, "\x00\r\n") {
-					plan.ShellFiles = append(plan.ShellFiles, cleaned)
+					files = append(files, cleaned)
 				}
 			}
 		}
 	}
-	shellSeen := map[string]bool{}
-	dedupShell := make([]string, 0, len(plan.ShellFiles))
-	for _, item := range plan.ShellFiles {
+	seen := map[string]bool{}
+	dedup := make([]string, 0, len(files))
+	for _, item := range files {
 		cleaned := filepath.Clean(item)
-		if !shellSeen[cleaned] {
-			shellSeen[cleaned] = true
-			dedupShell = append(dedupShell, cleaned)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			dedup = append(dedup, cleaned)
 		}
 	}
-	plan.ShellFiles = dedupShell
-	sort.Strings(plan.Apps)
-	sort.Strings(plan.Data)
-	sort.Strings(plan.ShellFiles)
-	sort.Strings(plan.Entries)
-	return plan, nil
+	sort.Strings(dedup)
+	return dedup, nil
 }
 
 func (p *LocalPlan) IncludeConfig() {

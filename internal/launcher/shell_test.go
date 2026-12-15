@@ -65,3 +65,49 @@ func TestShellInitPromotesExistingShimWithoutChangingOtherEntries(t *testing.T) 
 		})
 	}
 }
+
+func TestShellInitSkipsReorderWhenAlreadyFirst(t *testing.T) {
+	directory := "/tmp/fennec shims"
+	for _, shell := range []string{"sh", "bash"} {
+		binary, err := exec.LookPath(shell)
+		if err != nil {
+			continue
+		}
+		t.Run(shell, func(t *testing.T) {
+			script, err := ShellInit(shell, directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe := "hash() { printf 'HASH_CALLED\\n'; }\n" + script + "printf 'PATH=%s' \"$PATH\""
+			// Already first with no duplicates: no reorder and no hash -r.
+			cmd := exec.Command(binary, "-c", probe)
+			cmd.Env = []string{"PATH=" + directory + ":/usr/bin:/bin"}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "HASH_CALLED") || string(out) != "PATH="+directory+":/usr/bin:/bin" {
+				t.Fatalf("reordered when already first: %q", out)
+			}
+			// Not first or duplicated: reorders and refreshes hash.
+			for _, initial := range []string{"/usr/bin:" + directory + ":/bin", directory + ":/usr/bin:" + directory + ":/bin"} {
+				cmd = exec.Command(binary, "-c", probe)
+				cmd.Env = []string{"PATH=" + initial}
+				out, err = cmd.Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(out), "HASH_CALLED\n") || !strings.HasSuffix(string(out), "PATH="+directory+":/usr/bin:/bin") {
+					t.Fatalf("did not reorder %q: %q", initial, out)
+				}
+			}
+		})
+	}
+	fishScript, err := ShellInit("fish", directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fishScript, `if set -q PATH[1]; and test "$PATH[1]" = "$fennec_shim_path"`) {
+		t.Fatalf("fish ShellInit missing already-first guard:\n%s", fishScript)
+	}
+}

@@ -33,7 +33,7 @@ func TestRemovalCleanupRestoresTheUsersEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := launcher.InstallShellTargets(launcher.ShellTargets{Home: home, Shell: zsh, Dispatcher: stable})
-	if len(report.Written) != 2 {
+	if len(report.Written) != 1 {
 		t.Fatalf("written %v", report.Written)
 	}
 	shims := filepath.Join(home, ".local/share/fennec/shims")
@@ -287,7 +287,7 @@ func TestWithdrawTerminalIntegrationRestoresTheTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := launcher.InstallShellTargets(launcher.ShellTargets{Home: home, Shell: "/bin/zsh", Dispatcher: dispatcher, Agents: enabled})
-	if report.Error != "" || len(report.Written) != 2 {
+	if report.Error != "" || len(report.Written) != 1 {
 		t.Fatalf("report %+v", report)
 	}
 	if !terminalIntegrationWanted(home) {

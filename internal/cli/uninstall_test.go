@@ -253,3 +253,56 @@ func TestPruneUninstallStagingCleansAllAppParentsAndPreservesInUse(t *testing.T)
 		}
 	}
 }
+
+func TestStandaloneUninstallRemovesOnlyFennecShellBlocks(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	fen := filepath.Join(home, ".local/bin/fen")
+	os.MkdirAll(filepath.Dir(fen), 0700)
+	os.WriteFile(fen, []byte("x"), 0755)
+
+	initPath := filepath.Join(home, ".local/share/fennec/shell-init.sh")
+	block := "\n# >>> Fennec CLI integration >>>\n[ ! -r '" + initPath + "' ] || . '" + initPath + "'\n# <<< Fennec CLI integration <<<\n"
+	userFiles := map[string]string{
+		".zshenv":  "export KEEP_ZSHENV=1\n",
+		".zshrc":   "export KEEP_ZSHRC=1\n",
+		".bashrc":  "export KEEP_BASHRC=1\n",
+		".profile": "export KEEP_PROFILE=1\n",
+	}
+	for name, keep := range userFiles {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(keep+block), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fish := filepath.Join(home, ".config/fish/conf.d/fennec.fish")
+	os.MkdirAll(filepath.Dir(fish), 0700)
+	os.WriteFile(fish, []byte("# Fennec CLI integration\nset -gx PATH /tmp/shims $PATH\n"), 0600)
+
+	var out bytes.Buffer
+	if err := runUninstallCommand([]string{"--yes"}, home, fen, &out); err != nil {
+		t.Fatalf("standalone uninstall: %v", err)
+	}
+	for name, keep := range userFiles {
+		data, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil || string(data) != keep {
+			t.Fatalf("%s = %q (err=%v), want %q", name, data, err, keep)
+		}
+	}
+	if _, err := os.Lstat(fish); !os.IsNotExist(err) {
+		t.Fatalf("managed fish config still present: %v", err)
+	}
+
+	// Failure path: unmanaged fish config is preserved and blocks uninstall.
+	os.MkdirAll(filepath.Dir(fen), 0700)
+	os.WriteFile(fen, []byte("x"), 0755)
+	unmanaged := "# my own fish config\n"
+	os.WriteFile(fish, []byte(unmanaged), 0600)
+	if err := runUninstallCommand([]string{"--yes"}, home, fen, &out); err == nil {
+		t.Fatal("uninstall removed unmanaged fish config")
+	}
+	if data, err := os.ReadFile(fish); err != nil || string(data) != unmanaged {
+		t.Fatalf("unmanaged fish config changed: %q %v", data, err)
+	}
+}

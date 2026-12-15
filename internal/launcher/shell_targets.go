@@ -40,10 +40,8 @@ type ShellReport struct {
 	Error   string            `json:"error,omitempty"`
 }
 
-// InstallShellTargets writes Fennec's initializers and one guarded source
-// line in each startup file the shell reads. zsh also gets a PATH-only line in
-// .zshenv, which every zsh reads, including the non-interactive shells cloud
-// agents use for local commands.
+// InstallShellTargets writes Fennec's initializer and one guarded source
+// line in each interactive startup file the shell reads.
 func InstallShellTargets(t ShellTargets) ShellReport {
 	report := ShellReport{Shell: filepath.Base(t.Shell), Skipped: map[string]string{}}
 	if !filepath.IsAbs(t.Home) {
@@ -86,21 +84,6 @@ func InstallShellTargets(t ShellTargets) ShellReport {
 		dir := t.Home
 		if filepath.IsAbs(t.ZDotDir) {
 			dir = t.ZDotDir
-		}
-		envScript, err := ShellInit("sh", shims)
-		if err != nil {
-			report.Error = err.Error()
-			return report
-		}
-		envPath := filepath.Join(directory, "env-init.sh")
-		if err = writeAtomic(envPath, []byte(envScript), 0600); err != nil {
-			report.Error = err.Error()
-			return report
-		}
-		// ZDOTDIR is often set in ~/.zshenv itself; that file is read first.
-		targets = append(targets, target{filepath.Join(t.Home, ".zshenv"), envPath})
-		if dir != t.Home {
-			targets = append(targets, target{filepath.Join(dir, ".zshenv"), envPath})
 		}
 		targets = append(targets, target{filepath.Join(dir, ".zshrc"), initPath})
 	case "bash":
