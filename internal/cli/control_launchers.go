@@ -31,8 +31,14 @@ func refreshInstalledLaunchers(home, executable string) error {
 
 func refreshManagedLaunchers(home, executable, searchPath string, entries []string) error {
 	failures := []error{}
-	if terminalIntegrationWanted(home) {
-		if err := launcher.InstallShims(filepath.Join(home, ".local/share/fennec/shims"), executable, searchPath); err != nil {
+	// Only the enabled agents keep a shim. With none there is nothing to
+	// refresh: the reconcile that follows startup takes the integration away,
+	// and gives an agent that is off its entry back.
+	enabled, err := launcher.EnabledAgents(filepath.Join(home, ".config/fennec/takeover.json"))
+	if err != nil {
+		failures = append(failures, err)
+	} else if len(enabled) > 0 {
+		if err := launcher.SyncShims(filepath.Join(home, ".local/share/fennec/shims"), executable, enabled, searchPath); err != nil {
 			failures = append(failures, err)
 		}
 	}

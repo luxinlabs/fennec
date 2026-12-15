@@ -18,6 +18,16 @@ type ShellTargets struct {
 	ZDotDir    string
 	XDGConfig  string
 	Dispatcher string
+	// Agents is the enabled agents, which alone get a shell function. Nil
+	// means every supported agent (development tools and tests).
+	Agents map[string]bool
+}
+
+func (t ShellTargets) agents() map[string]bool {
+	if t.Agents == nil {
+		return Supported
+	}
+	return t.Agents
 }
 
 // ShellReport is the result of one installation: files written, and files
@@ -55,7 +65,7 @@ func InstallShellTargets(t ShellTargets) ShellReport {
 		report.Error = "unsupported login shell " + name
 		return report
 	}
-	script, err := ShellIntegration(name, shims, t.Dispatcher)
+	script, err := ShellIntegrationFor(name, shims, t.Dispatcher, t.agents())
 	if err != nil {
 		report.Error = err.Error()
 		return report
@@ -219,7 +229,7 @@ func installFishTargets(t ShellTargets, shims string) error {
 	if reason := ShellFileUnwritable(path); reason != "" && reason != "directory_read_only" {
 		return fmt.Errorf("%s", reason)
 	}
-	script, err := ShellIntegration("fish", shims, t.Dispatcher)
+	script, err := ShellIntegrationFor("fish", shims, t.Dispatcher, t.agents())
 	if err != nil {
 		return err
 	}

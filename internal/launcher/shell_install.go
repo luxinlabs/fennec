@@ -168,6 +168,18 @@ func RecordedShellFiles(home string) []string {
 	return out
 }
 
+// KeepShellFiles replaces the record with files: the startup files a
+// withdrawal could not restore, which the next one retries. None removes it.
+func KeepShellFiles(home string, files []string) {
+	if !filepath.IsAbs(home) {
+		return
+	}
+	_ = os.Remove(shellFilesManifestPath(home))
+	if len(files) > 0 {
+		_ = recordShellFiles(home, files)
+	}
+}
+
 func recordShellFiles(home string, added []string) error {
 	if !filepath.IsAbs(home) {
 		return fmt.Errorf("absolute home required")

@@ -331,7 +331,7 @@ so updates never touch the user's files again. The sourced code must:
 ### Layers
 
 1. **Shell functions (primary, interactive shells).** Define a function per
-   supported agent, for example
+   enabled agent (see Decisions, 2026-12-15), for example
    `codex() { fennec_dispatch codex "$@"; }`, in zsh, bash and fish. A
    function takes precedence over any `PATH` entry, so per-prompt managers,
    later `PATH=` lines, hash caches and multiplexer shims do not affect it.
@@ -523,7 +523,7 @@ Implemented (Fennec 0.5.3):
   command the cloud computer runs, and `FENNEC_DISPATCHED`, set on an agent run
   locally so its subprocesses stay local.
 - Shell functions and the prompt hook for zsh, bash and fish
-  (`launcher.ShellIntegration`), the zsh `.zshenv` PATH line, targets chosen
+  (`launcher.ShellIntegrationFor`), the zsh `.zshenv` PATH line, targets chosen
   from the account's login shell and the login shell's `ZDOTDIR` and
   `XDG_CONFIG_HOME`, and skipped files with a reason
   (`launcher.InstallShellTargets`, `ShellFileUnwritable`).
@@ -556,6 +556,41 @@ the agent-side notice.
   same commands. The recursion rule keeps those sessions local.
 - The dispatcher and cleanup executables live outside the bundle in
   `~/Library/Application Support/com.runta.fennec/bin/`.
+
+## Decisions, 2026-12-15 (FEN-1405)
+
+The terminal integration follows the enabled agents (`takeover.json`), not the
+list of supported agents. A user who runs one agent in the cloud must not find
+ten commands going through Fennec.
+
+- **Per enabled agent.** `launcher.SyncShims` keeps a shim for `fen` and for
+  each enabled agent and removes the shims Fennec wrote for the others.
+  `launcher.ShellIntegrationFor` defines functions for the enabled agents
+  only; Cursor's `agent` alias exists only while Cursor is enabled. Entry
+  wrappers were already per enabled agent.
+- **Turning an agent off restores it.** The reconcile that follows the
+  selection change removes that agent's shim and function and restores its
+  wrapped entries (`launcher.UninstallEntry`). `type <agent>` in a new shell
+  shows the agent's own executable.
+- **Turning the last agent off withdraws the integration.**
+  `withdrawTerminalIntegration` (shared with removal) restores every entry,
+  removes the block from the startup files, removes the startup files Fennec
+  created, the initializers and the shims. The stable dispatcher and the
+  cleanup agent stay: the application is still installed. Signing out counts
+  as every agent off. `fen` leaves `PATH` with the shims, as before the first
+  agent was enabled; enabling an agent brings everything back.
+- **Earlier versions' leftovers.** Versions up to 0.5.64 installed all ten
+  shims and functions at once, some before any agent was enabled (FEN-1404).
+  The first reconcile after the update (daemon start) reduces them to the
+  enabled agents, or withdraws everything when none is enabled.
+- **Open shells.** A startup file is not read again, so the generated code
+  handles it: sourcing it again removes the functions of agents that are off
+  now, and the prompt hook, once the shims directory is gone, removes
+  Fennec's functions, its `PATH` entry and itself from the running shell. A
+  shell opened by a version before this one keeps its functions until it is
+  closed; they reach the dispatcher, which runs an agent that is off locally.
+- An unreadable `takeover.json` is not "every agent off": the reconcile
+  changes nothing and reports the error.
 
 ## Open questions
 

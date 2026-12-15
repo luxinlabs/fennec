@@ -548,10 +548,9 @@ func (s *daemonServices) reconcileSelectionLocked() {
 	s.config.Selected = selected
 	s.config.Agents = active
 	_ = launcher.PublishEnabled(filepath.Join(s.home, ".config/fennec/takeover.json"), selected)
-	if len(selected) > 0 {
-		if executable, err := os.Executable(); err == nil && s.integrationReconciler != nil {
-			s.integrationReconciler(s.home, executable, strings.Join(selected, ","))
-		}
+	// With no agent left the reconciler takes the terminal integration away.
+	if executable, err := os.Executable(); err == nil && s.integrationReconciler != nil {
+		s.integrationReconciler(s.home, executable, strings.Join(selected, ","))
 	}
 }
 

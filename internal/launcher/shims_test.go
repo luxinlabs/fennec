@@ -81,3 +81,39 @@ func TestPublishEnabledUpdatesAndPreservesOnInvalidInput(t *testing.T) {
 		t.Fatal("configuration permissions")
 	}
 }
+
+// SyncShims keeps fen and the enabled agents, removes the shims Fennec wrote
+// for agents that are off and leaves files of any other origin (FEN-1405).
+func TestSyncShimsKeepsOnlyEnabledAgents(t *testing.T) {
+	directory := t.TempDir()
+	executable := filepath.Join(directory, "daemon")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	shims := filepath.Join(directory, "shims")
+	// What earlier versions installed: every supported agent at once.
+	if err := InstallShims(shims, executable, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shims, "mine"), []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncShims(shims, executable, map[string]bool{"codex": true, "cursor": true}, ""); err != nil {
+		t.Fatal(err)
+	}
+	items, err := os.ReadDir(shims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, item := range items {
+		names = append(names, item.Name())
+	}
+	if got := strings.Join(names, " "); got != "codex cursor-agent fen mine" {
+		t.Fatalf("shims after sync: %s", got)
+	}
+	RemoveShims(shims)
+	if items, _ = os.ReadDir(shims); len(items) != 1 || items[0].Name() != "mine" {
+		t.Fatalf("removal took a file Fennec did not write or left a shim: %v", items)
+	}
+}

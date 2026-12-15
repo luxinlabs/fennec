@@ -177,3 +177,75 @@ func TestRemovalCleanupCleansCustomZDotDirWithoutManifest(t *testing.T) {
 		t.Fatalf("created custom ZDOTDIR/.zshenv still present: %v", err)
 	}
 }
+
+// With the last agent turned off the terminal is the user's again: startup
+// files byte for byte, no shims or initializers, the wrapped entry restored,
+// and nothing left that would install the integration again (FEN-1405).
+func TestWithdrawTerminalIntegrationRestoresTheTerminal(t *testing.T) {
+	home := t.TempDir()
+	original := "# mine\nexport EDITOR=vim\n"
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := filepath.Join(home, "fen")
+	if err := os.WriteFile(dispatcher, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	native := filepath.Join(bin, "native-codex")
+	if err := os.WriteFile(native, []byte("#!/bin/sh\necho native\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(bin, "codex")
+	if err := os.Symlink(native, entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := launcher.InstallEntry(entry, dispatcher, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	enabled := map[string]bool{"codex": true}
+	shims := filepath.Join(home, ".local/share/fennec/shims")
+	if err := launcher.SyncShims(shims, dispatcher, enabled, bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shims, "mine"), []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	report := launcher.InstallShellTargets(launcher.ShellTargets{Home: home, Shell: "/bin/zsh", Dispatcher: dispatcher, Agents: enabled})
+	if report.Error != "" || len(report.Written) != 2 {
+		t.Fatalf("report %+v", report)
+	}
+	if !terminalIntegrationWanted(home) {
+		t.Fatal("installed integration not seen")
+	}
+	var notes []string
+	failed := withdrawTerminalIntegration(context.Background(), home, []string{entry}, func(line string) { notes = append(notes, line) })
+	if len(failed) != 0 || len(notes) != 0 {
+		t.Fatalf("failed %v notes %v", failed, notes)
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, ".zshrc")); string(data) != original {
+		t.Fatalf(".zshrc: %q", data)
+	}
+	for _, gone := range []string{".zshenv", ".local/share/fennec/shims/codex", ".local/share/fennec/shims/fen", ".local/share/fennec/shell-init.sh", ".local/share/fennec/env-init.sh", ".local/share/fennec/shell-files.json", "bin/codex.fennec-original.json"} {
+		if _, err := os.Lstat(filepath.Join(home, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s still present", gone)
+		}
+	}
+	if link, err := os.Readlink(entry); err != nil || link != native {
+		t.Fatalf("entry not restored: %q %v", link, err)
+	}
+	// A file the user put beside the shims stays; it does not count as an
+	// integration to keep current.
+	if _, err := os.Stat(filepath.Join(shims, "mine")); err != nil {
+		t.Fatalf("user file removed: %v", err)
+	}
+	if err := os.Remove(filepath.Join(shims, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	if terminalIntegrationWanted(home) {
+		t.Fatal("integration still wanted after withdrawal")
+	}
+}

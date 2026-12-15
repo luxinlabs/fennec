@@ -303,13 +303,14 @@ func serveLaunchBroker(ctx context.Context, home string, configuration func() br
 		if selection == nil {
 			selection = config.Agents
 		}
-		// Terminal integration is reconciled and reported on its own. A
-		// startup file Fennec can't write must not stop the cloud handoff.
-		if terminalIntegrationDue(home, selection) {
-			reconcileTerminalIntegrationSoon(home, executable)
-		}
 		if err := launcher.PublishEnabled(filepath.Join(home, ".config/fennec/takeover.json"), selection); err != nil {
 			return err
+		}
+		// Terminal integration is reconciled and reported on its own. A
+		// startup file Fennec can't write must not stop the cloud handoff.
+		// It follows the published selection, which decides what it covers.
+		if terminalIntegrationDue(home, selection) {
+			reconcileTerminalIntegrationSoon(home, executable)
 		}
 		for _, id := range config.Agents {
 			if len(observers) > 0 {

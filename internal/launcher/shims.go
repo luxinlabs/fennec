@@ -10,9 +10,47 @@ import (
 	"strings"
 )
 
-// InstallShims creates only Fennec-owned wrappers. It never rewrites the original
-// CLI or shell configuration. Unknown files in the destination are preserved.
+// InstallShims writes a shim for every supported agent. Development tools and
+// tests use it; the installed application uses SyncShims.
 func InstallShims(directory, executable string, searchPath ...string) error {
+	return installShims(directory, executable, Supported, false, searchPath...)
+}
+
+// SyncShims keeps a shim for fen and for each enabled agent, and removes the
+// shims Fennec wrote for the others, so an agent that is off resolves to its
+// own CLI again (FEN-1405).
+func SyncShims(directory, executable string, enabled map[string]bool, searchPath ...string) error {
+	return installShims(directory, executable, enabled, true, searchPath...)
+}
+
+const shimMarker = "# Fennec managed launcher v1\n"
+
+// RemoveShims removes the shims Fennec wrote and then the directory when
+// nothing else is left in it. Files of any other origin are preserved.
+func RemoveShims(directory string) {
+	removeShimsExcept(directory, nil)
+	_ = os.Remove(directory)
+}
+
+func removeShimsExcept(directory string, keep map[string]bool) {
+	items, err := os.ReadDir(directory)
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		if keep[item.Name()] || !item.Type().IsRegular() {
+			continue
+		}
+		full := filepath.Join(directory, item.Name())
+		if data, err := os.ReadFile(full); err == nil && strings.HasPrefix(string(data), "#!/bin/sh\n"+shimMarker) {
+			_ = os.Remove(full)
+		}
+	}
+}
+
+// installShims creates only Fennec-owned wrappers. It never rewrites the original
+// CLI or shell configuration. Unknown files in the destination are preserved.
+func installShims(directory, executable string, wanted map[string]bool, prune bool, searchPath ...string) error {
 	if !filepath.IsAbs(directory) || !filepath.IsAbs(executable) || strings.ContainsAny(executable, "\x00\r\n") {
 		return fmt.Errorf("absolute shim directory and executable required")
 	}
@@ -23,11 +61,15 @@ func InstallShims(directory, executable string, searchPath ...string) error {
 	if err = os.MkdirAll(directory, 0700); err != nil {
 		return err
 	}
-	marker := "# Fennec managed launcher v1\n"
+	marker := shimMarker
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	commands := make(map[string]string, len(Supported)+1)
-	for agent := range Supported {
-		commands[agent] = " dispatch-agent " + quote(agent)
+	commands := make(map[string]string, len(wanted)+1)
+	keep := map[string]bool{"fen": true}
+	for agent, on := range wanted {
+		if on && Supported[agent] {
+			commands[agent] = " dispatch-agent " + quote(agent)
+			keep[agents.BinaryName(agent)] = true
+		}
 	}
 	commands["fen"] = " fen"
 	paths := os.Getenv("PATH")
@@ -81,6 +123,9 @@ func InstallShims(directory, executable string, searchPath ...string) error {
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", agent, err))
 		}
+	}
+	if prune {
+		removeShimsExcept(directory, keep)
 	}
 	return errors.Join(failures...)
 }

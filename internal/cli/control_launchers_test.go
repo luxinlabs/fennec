@@ -78,6 +78,14 @@ func TestOfflineLauncherRefreshMigratesOldPathsAndPreservesCustomFiles(t *testin
 	if err := launcher.InstallShims(shims, old, bin); err != nil {
 		t.Fatal(err)
 	}
+	// Shims are refreshed for the agents that run in the cloud.
+	var all []string
+	for id := range launcher.Supported {
+		all = append(all, id)
+	}
+	if err := launcher.PublishEnabled(filepath.Join(home, ".config/fennec/takeover.json"), all); err != nil {
+		t.Fatal(err)
+	}
 	custom := filepath.Join(shims, "pi")
 	if err := os.WriteFile(custom, []byte("custom user launcher"), 0700); err != nil {
 		t.Fatal(err)
@@ -122,5 +130,34 @@ func TestFreshStartupLauncherRefreshDoesNotInstallShimsBeforeTakeover(t *testing
 	}
 	if terminalIntegrationWanted(home) {
 		t.Fatal("terminalIntegrationWanted became true after startup refresh with no takeover enabled")
+	}
+}
+
+// An upgrade from a version that installed every agent's shim keeps only the
+// enabled agents' at startup (FEN-1405).
+func TestStartupLauncherRefreshDropsShimsOfAgentsThatAreOff(t *testing.T) {
+	home := t.TempDir()
+	current := launcherBundle(t, filepath.Join(home, "Applications/Fennec.app"), "new")
+	shims := filepath.Join(home, ".local/share/fennec/shims")
+	if err := launcher.InstallShims(shims, current, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := launcher.PublishEnabled(filepath.Join(home, ".config/fennec/takeover.json"), []string{"codex"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshManagedLaunchers(home, current, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for id := range launcher.Supported {
+		_, err := os.Stat(filepath.Join(shims, agentcmd.BinaryName(id)))
+		if id == "codex" && err != nil {
+			t.Fatalf("enabled agent lost its shim: %v", err)
+		}
+		if id != "codex" && !os.IsNotExist(err) {
+			t.Fatalf("%s is off but kept its shim", id)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(shims, "fen")); err != nil {
+		t.Fatalf("fen shim: %v", err)
 	}
 }

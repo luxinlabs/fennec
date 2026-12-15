@@ -23,6 +23,10 @@ func shellHome(t *testing.T, shell string) (home, dispatcher, manager string) {
 	if err := os.WriteFile(dispatcher, []byte("#!/bin/sh\necho DISPATCHED \"$@\"\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	// The prompt hook treats a missing shims directory as a removed integration.
+	if err := os.MkdirAll(filepath.Join(home, ".local/share/fennec/shims"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	manager = filepath.Join(home, ".local/share/mise/shims")
 	if err := os.MkdirAll(manager, 0700); err != nil {
 		t.Fatal(err)
@@ -181,5 +185,74 @@ func TestShellFileUnwritableReasons(t *testing.T) {
 	}
 	if got := ShellFileUnwritable(filepath.Join(dir, "d")); got != "not_a_regular_file" {
 		t.Fatalf("directory: %q", got)
+	}
+}
+
+// Only the enabled agents get a function; Cursor brings its agent alias, and
+// an agent that is off resolves to the user's own command (FEN-1405).
+func TestShellFunctionsCoverOnlyEnabledAgents(t *testing.T) {
+	script, err := ShellIntegrationFor("zsh", "/tmp/shims", "/tmp/dispatcher/fen", map[string]bool{"codex": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "function codex {") {
+		t.Fatal("enabled agent has no function")
+	}
+	for _, name := range []string{"agent", "claude", "cursor-agent", "grok", "pi"} {
+		if strings.Contains(script, "function "+name+" {") {
+			t.Fatalf("%s is off but got a function", name)
+		}
+	}
+	script, err = ShellIntegrationFor("fish", "/tmp/shims", "/tmp/dispatcher/fen", map[string]bool{"cursor": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agent", "cursor-agent"} {
+		if !strings.Contains(script, "    function "+name+"\n") {
+			t.Fatalf("cursor is on but %s has no function", name)
+		}
+	}
+	if strings.Contains(script, "    function codex\n") {
+		t.Fatal("codex is off but got a fish function")
+	}
+}
+
+// A shell that is already open follows the change: sourcing the startup file
+// again drops the function of an agent that was turned off, and once the
+// shims directory is gone the prompt hook removes Fennec's functions, its PATH
+// entry and itself.
+func TestOpenShellFollowsDisabledAgentsAndWithdrawal(t *testing.T) {
+	for _, shell := range []string{"zsh", "bash"} {
+		t.Run(shell, func(t *testing.T) {
+			home, dispatcher, manager := shellHome(t, shell)
+			path, _ := exec.LookPath(shell)
+			shims := filepath.Join(home, ".local/share/fennec/shims")
+			if err := os.WriteFile(filepath.Join(manager, "pi"), []byte("#!/bin/sh\necho MISE-PI \"$@\"\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			both, err := ShellIntegrationFor(shell, shims, dispatcher, map[string]bool{"codex": true, "pi": true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			one, err := ShellIntegrationFor(shell, shims, dispatcher, map[string]bool{"codex": true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hook := "eval \"$PROMPT_COMMAND\""
+			if shell == "zsh" {
+				hook = "fennec_precmd"
+			}
+			script := "PATH=\"" + manager + ":$PATH\"\n" + both + "\npi a\n" + one + "\npi b\ncodex c\n" +
+				"rmdir \"$fennec_shims\"\n" + hook + "\ncodex d\necho \"P=$PATH\"\n" + hook + "\necho done\n"
+			out := runShell(t, home, path, "-c", script)
+			for _, want := range []string{"DISPATCHED dispatch-stable pi a", "MISE-PI b", "DISPATCHED dispatch-stable codex c", "MISE d", "done"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("missing %q in %q", want, out)
+				}
+			}
+			if strings.Contains(out, shims) {
+				t.Fatalf("shims stayed on PATH after withdrawal: %q", out)
+			}
+		})
 	}
 }

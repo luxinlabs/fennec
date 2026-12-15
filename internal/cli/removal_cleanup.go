@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -168,6 +169,54 @@ func removeChatGPTStateFiles(home string) {
 	_ = os.Remove(filepath.Join(home, ".config/fennec/chatgpt.json"))
 }
 
+// withdrawTerminalIntegration takes Fennec out of the user's terminal: it
+// restores the wrapped entries, removes Fennec's block from the shell startup
+// files and removes the initializers and the shims. Removing the application
+// uses it, and so does turning the last agent off (FEN-1405). Anything that
+// is no longer what Fennec wrote is left alone and reported through note. It
+// returns the startup files that still carry the block, which stay recorded
+// for the next attempt; the block reads nothing once the initializers are
+// gone.
+func withdrawTerminalIntegration(ctx context.Context, home string, entries []string, note func(string)) []string {
+	for _, entry := range entries {
+		if err := launcher.UninstallEntry(entry); err != nil {
+			note("entry " + entry + ": " + err.Error())
+		}
+	}
+	shellCandidates := map[string]bool{}
+	for _, name := range []string{".zshenv", ".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/conf.d/fennec.fish"} {
+		shellCandidates[filepath.Join(home, name)] = true
+	}
+	if realHome, err := os.UserHomeDir(); err == nil && filepath.Clean(realHome) == filepath.Clean(home) {
+		zdot, xdg := setup.LocalShellDirectories(ctx)
+		if filepath.IsAbs(zdot) && filepath.Clean(zdot) != filepath.Clean(home) {
+			shellCandidates[filepath.Join(zdot, ".zshenv")] = true
+			shellCandidates[filepath.Join(zdot, ".zshrc")] = true
+		}
+		if filepath.IsAbs(xdg) {
+			shellCandidates[filepath.Join(xdg, "fish/conf.d/fennec.fish")] = true
+		}
+	}
+	for _, recorded := range launcher.RecordedShellFiles(home) {
+		shellCandidates[recorded] = true
+	}
+	var failed []string
+	for path := range shellCandidates {
+		if err := launcher.UninstallShellFile(path); err != nil {
+			note("shell " + path + ": " + err.Error())
+			failed = append(failed, path)
+		}
+	}
+	sort.Strings(failed)
+	launcher.RemoveCreatedEmptyShellFiles(home)
+	launcher.RemoveShims(filepath.Join(home, ".local/share/fennec/shims"))
+	for _, name := range []string{"shell-init.sh", "env-init.sh"} {
+		_ = os.Remove(filepath.Join(home, ".local/share/fennec", name))
+	}
+	launcher.KeepShellFiles(home, failed)
+	return failed
+}
+
 // performRemovalCleanup restores the user's environment, in reverse order of
 // installation. Each step leaves alone anything that is no longer what Fennec
 // wrote. removeSelf also removes the stable dispatcher and the cleanup agent.
@@ -189,50 +238,8 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 	for _, name := range []string{"preparation.json", "preparation-cache-status.json", "route-results.json", "cloud-consent.json"} {
 		_ = os.Remove(filepath.Join(home, ".config/fennec", name))
 	}
-	for _, entry := range entries {
-		if err := launcher.UninstallEntry(entry); err != nil {
-			cleanupLog(home, "entry "+entry+": "+err.Error())
-		}
-	}
-	shellCandidates := map[string]bool{}
-	for _, name := range []string{".zshenv", ".zshrc", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish/conf.d/fennec.fish"} {
-		shellCandidates[filepath.Join(home, name)] = true
-	}
-	if realHome, err := os.UserHomeDir(); err == nil && filepath.Clean(realHome) == filepath.Clean(home) {
-		zdot, xdg := setup.LocalShellDirectories(ctx)
-		if filepath.IsAbs(zdot) && filepath.Clean(zdot) != filepath.Clean(home) {
-			shellCandidates[filepath.Join(zdot, ".zshenv")] = true
-			shellCandidates[filepath.Join(zdot, ".zshrc")] = true
-		}
-		if filepath.IsAbs(xdg) {
-			shellCandidates[filepath.Join(xdg, "fish/conf.d/fennec.fish")] = true
-		}
-	}
-	for _, recorded := range launcher.RecordedShellFiles(home) {
-		shellCandidates[recorded] = true
-	}
-	for path := range shellCandidates {
-		if err := launcher.UninstallShellFile(path); err != nil {
-			cleanupLog(home, "shell "+path+": "+err.Error())
-		}
-	}
-	launcher.RemoveCreatedEmptyShellFiles(home)
-	shimsDir := filepath.Join(home, ".local/share/fennec/shims")
-	if items, err := os.ReadDir(shimsDir); err == nil {
-		for _, item := range items {
-			if item.IsDir() {
-				continue
-			}
-			full := filepath.Join(shimsDir, item.Name())
-			if data, err := os.ReadFile(full); err == nil && strings.HasPrefix(string(data), "#!/bin/sh\n# Fennec managed launcher v1\n") {
-				_ = os.Remove(full)
-			}
-		}
-		_ = os.Remove(shimsDir)
-	}
-	for _, name := range []string{"shell-init.sh", "env-init.sh", "shell-files.json"} {
-		_ = os.Remove(filepath.Join(home, ".local/share/fennec", name))
-	}
+	withdrawTerminalIntegration(ctx, home, entries, func(line string) { cleanupLog(home, line) })
+	launcher.KeepShellFiles(home, nil)
 	plist := filepath.Join(home, "Library/LaunchAgents", daemonLabel+".plist")
 	expectedDaemon := filepath.Join(app, "Contents/MacOS/fen")
 	daemonRemoved := false
