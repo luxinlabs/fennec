@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,16 +198,31 @@ var (
 	// fen owns. Unowned drafts are never auto-submitted (the person may be
 	// typing); fen session status surfaces them instead.
 	maxPlaceholderResubmits = 10
-	// resubmitAfter is how long a pasted placeholder may sit in an agent's
-	// input box before Enter is pressed for it again. It is also how long the
-	// screen must stay free of the placeholder before an agent that reports
-	// no status counts as having taken the prompt.
-	resubmitAfter = 300 * time.Millisecond
+	// resubmitAfter is the initial wait before pressing Enter again for a
+	// visible placeholder (and for a queued follow-up); subsequent placeholder
+	// retries double up to resubmitMaxWait (0.5, 1, 2, 4, 8, 8, ... s).
+	resubmitAfter   = 500 * time.Millisecond
+	resubmitMaxWait = 8 * time.Second
+	// confirmQuiet is how long a statusless agent's screen must remain stable
+	// and free of a waiting prompt or start screen to confirm without a busy hint.
+	confirmQuiet = 2 * time.Second
 )
+
+func placeholderBackoff(attempt int) time.Duration {
+	wait := resubmitAfter
+	for i := 0; i < attempt && wait < resubmitMaxWait; i++ {
+		wait *= 2
+	}
+	if wait > resubmitMaxWait {
+		return resubmitMaxWait
+	}
+	return wait
+}
 
 // screenState is what the terminal's current screen says about a typed prompt.
 type screenState struct {
 	readable bool // the screen could be read at all
+	text     string
 	failure  string
 	// placeholder: a pasted draft is still in the input box.
 	placeholder bool
@@ -245,6 +261,7 @@ func readScreen(ctx context.Context, query func(context.Context, string, any) (j
 	}
 	return screenState{
 		readable:    true,
+		text:        screen.Text,
 		failure:     failure,
 		placeholder: detected.Placeholder,
 		queued:      detected.Queued,
@@ -306,12 +323,14 @@ func confirmSubmitted(ctx context.Context, query func(context.Context, string, a
 	deadline := time.Now().Add(confirmWindow)
 	presses, idlePresses, queuePresses, reported := 0, 0, 0, false
 	// seen is when a waiting prompt was first seen since the last Enter. gone
-	// is when the screen was first seen free of one, since the last Enter.
+	// is when the screen was first seen stable and free of one, since the last Enter.
 	var seen, gone time.Time
+	var stableText string
 	defer func() { note(ctx, "confirm_presses", fmt.Sprint(presses+idlePresses+queuePresses)) }()
-	press := func() error {
+	press := func(n, limit int) error {
+		log.Printf("thread execution: terminal=%s enter retry %d/%d", terminal, n, limit)
 		_, err := query(ctx, "terminal.keys", map[string]any{"terminal": terminal, "keys": []string{"enter"}})
-		seen, gone = time.Time{}, time.Time{}
+		seen, gone, stableText = time.Now(), time.Time{}, ""
 		return err
 	}
 	for {
@@ -350,26 +369,33 @@ func confirmSubmitted(ctx context.Context, query func(context.Context, string, a
 		now := time.Now()
 		switch {
 		case screen.pending():
-			gone = time.Time{}
+			gone, stableText = time.Time{}, ""
 			if seen.IsZero() {
 				seen = now
 			}
 		case screen.readable:
 			seen = time.Time{}
-			if gone.IsZero() {
-				gone = now
+			if screen.fresh {
+				gone, stableText = time.Time{}, ""
+			} else if gone.IsZero() || screen.text != stableText {
+				gone, stableText = now, screen.text
 			}
+		default:
+			gone, stableText = time.Time{}, ""
 		}
 		// The agent says it works and nothing typed is waiting.
 		if word == "working" && !screen.pending() {
 			return nil
 		}
-		// No status, ever: the screen is the only evidence. It must have been
-		// free of a waiting prompt for a while (a paste can take a moment to
-		// show up), and must not be a start screen, where the prompt never
-		// landed at all.
-		if !reported && screen.readable && !screen.pending() && !screen.fresh && now.Sub(gone) >= resubmitAfter {
-			return nil
+		// No status, ever: confirm on positive evidence (busy hint), or else
+		// no waiting prompt, not a start screen, and a stable screen for confirmQuiet.
+		if !reported && screen.readable && !screen.pending() {
+			if screen.busy {
+				return nil
+			}
+			if !screen.fresh && !gone.IsZero() && now.Sub(gone) >= confirmQuiet {
+				return nil
+			}
 		}
 		if now.After(deadline) {
 			switch {
@@ -386,22 +412,22 @@ func confirmSubmitted(ctx context.Context, query func(context.Context, string, a
 		}
 		switch {
 		case screen.placeholder:
-			if owned && presses < maxPlaceholderResubmits && now.Sub(seen) >= resubmitAfter {
+			if owned && presses < maxPlaceholderResubmits && now.Sub(seen) >= placeholderBackoff(presses) {
 				presses++
-				if err = press(); err != nil {
+				if err = press(presses, maxPlaceholderResubmits); err != nil {
 					return err
 				}
 			}
 		case screen.queued:
 			if owned && screen.enter && queuePresses == 0 && now.Sub(seen) >= resubmitAfter {
 				queuePresses++
-				if err = press(); err != nil {
+				if err = press(queuePresses, 1); err != nil {
 					return err
 				}
 			}
 		case owned && (word == "idle" || word == "done") && idlePresses < maxResubmits:
 			idlePresses++
-			if err = press(); err != nil {
+			if err = press(idlePresses, maxResubmits); err != nil {
 				return err
 			}
 		}

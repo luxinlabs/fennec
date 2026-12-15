@@ -14,6 +14,7 @@ import (
 	"fennec/internal/setup"
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -169,6 +170,79 @@ func (s Runner) screenIdle(ctx context.Context, r board.Request, session Session
 	}
 	screen := readScreen(ctx, querier.Query, session.Address)
 	return screen.readable && !screen.busy && !screen.pending()
+}
+
+const (
+	watchdogWindow    = 5 * time.Minute
+	watchdogHold      = 3 * time.Second
+	watchdogMaxEnters = 3
+	watchdogReason    = "prompt pasted but not submitted"
+)
+
+type placeholderWatch struct {
+	Seen    time.Time `json:"seen"`
+	Presses int       `json:"presses"`
+}
+
+func hasDeliveryMarker(store board.Store, session string) bool {
+	if session == "" {
+		return false
+	}
+	data, err := os.ReadFile(deliveryMarker(store, session))
+	return err == nil && string(data) == "done"
+}
+
+func (s Runner) watchPlaceholder(ctx context.Context, project string, r board.Request, session Session, now time.Time) bool {
+	if session.Address == "" || len(r.Runs) == 0 || now.Sub(r.Runs[len(r.Runs)-1].Started) > watchdogWindow || !hasDeliveryMarker(s.Store, r.Session) {
+		return false
+	}
+	querier, ok := s.Executor.(Querier)
+	if !ok {
+		return false
+	}
+	path := strings.TrimSuffix(deliveryMarker(s.Store, r.Session), ".json") + "-watchdog.json"
+	screen := readScreen(ctx, querier.Query, session.Address)
+	if !screen.readable {
+		return false
+	}
+	if screen.busy || !screen.placeholder {
+		_ = os.Remove(path)
+		return false
+	}
+	var st placeholderWatch
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &st)
+	}
+	if st.Seen.IsZero() {
+		st.Seen = now
+		if raw, err := json.Marshal(st); err == nil {
+			_ = os.WriteFile(path, raw, 0600)
+		}
+		return false
+	}
+	if now.Sub(st.Seen) < watchdogHold {
+		return false
+	}
+	if st.Presses < watchdogMaxEnters {
+		st.Presses++
+		st.Seen = now
+		log.Printf("thread execution: %s/%d session=%s watchdog enter %d/%d", project, r.Number, r.Session, st.Presses, watchdogMaxEnters)
+		if _, err := querier.Query(ctx, "terminal.keys", map[string]any{"terminal": session.Address, "keys": []string{"enter"}}); err != nil {
+			s.report(err)
+			return false
+		}
+		if raw, err := json.Marshal(st); err == nil {
+			_ = os.WriteFile(path, raw, 0600)
+		}
+		return false
+	}
+	_, err := s.Store.StallWithReason(project, r.Number, r.Session, watchdogReason)
+	s.report(err)
+	if err == nil || errors.Is(err, board.ErrConflict) {
+		_ = os.Remove(path)
+		return true
+	}
+	return false
 }
 
 type Executor interface {
@@ -429,10 +503,15 @@ func (s Runner) step(ctx context.Context) (quiet bool, err error) {
 			// status change, so a prompt that never started a turn stalls too.
 			agent := agents[r.ExecutionSession()]
 			idleSince := since[r.ExecutionSession()]
-			if r.Status == board.Working && state == "live" && len(r.Runs) > 0 && r.Runs[len(r.Runs)-1].State == "running" && agent == "" && s.screenIdle(ctx, r, sessions[r.ExecutionSession()]) {
-				agent = "idle"
-				if r.Updated.After(idleSince) {
-					idleSince = r.Updated
+			if r.Status == board.Working && state == "live" && len(r.Runs) > 0 && r.Runs[len(r.Runs)-1].State == "running" && agent == "" {
+				if s.watchPlaceholder(ctx, q.Project, r, sessions[r.ExecutionSession()], now) {
+					continue
+				}
+				if s.screenIdle(ctx, r, sessions[r.ExecutionSession()]) {
+					agent = "idle"
+					if r.Updated.After(idleSince) {
+						idleSince = r.Updated
+					}
 				}
 			}
 			if r.Status == board.Working && state == "live" && len(r.Runs) > 0 && r.Runs[len(r.Runs)-1].State == "running" && stopped(agent) {

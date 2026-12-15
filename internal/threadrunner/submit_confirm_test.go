@@ -32,6 +32,9 @@ type fakeAgent struct {
 	queued        string // Cursor queues the typed prompt in its follow-ups box; this is the footer hint
 	startScreen   bool   // the screen is Cursor's empty chat, whatever was typed
 	busy          bool   // Cursor generates: its empty input shows "ctrl+c to stop" and a queued paste shows its placeholder
+	sendAt        time.Time
+	renderDelay   time.Duration // placeholder stays hidden this long after send
+	ignoreEnter   time.Duration // Enters are ignored this long after send
 }
 
 func (a *fakeAgent) query(_ context.Context, method string, params any) (json.RawMessage, error) {
@@ -44,9 +47,10 @@ func (a *fakeAgent) query(_ context.Context, method string, params any) (json.Ra
 			a.starting--
 			return nil, r.HerdrRefusal("unavailable")
 		}
+		a.sendAt = time.Now()
 		a.pending = true
 		turn := a.turn
-		if a.persist {
+		if a.persist || a.ignoreEnter > 0 {
 			// Typed, never submitted.
 		} else if a.drops == 0 {
 			a.submit()
@@ -63,7 +67,7 @@ func (a *fakeAgent) query(_ context.Context, method string, params any) (json.Ra
 			return nil, errors.New("unexpected keys")
 		}
 		a.presses++
-		if a.persist {
+		if a.persist || (a.ignoreEnter > 0 && time.Since(a.sendAt) < a.ignoreEnter) {
 			// The Enter does nothing.
 		} else if a.drops > 0 {
 			a.drops--
@@ -84,9 +88,10 @@ func (a *fakeAgent) query(_ context.Context, method string, params any) (json.Ra
 		if a.startScreen {
 			text = "Plan, search, build anything\n" + text
 		}
-		if a.pending && a.queued != "" {
+		visible := a.pending && (a.renderDelay == 0 || time.Since(a.sendAt) >= a.renderDelay)
+		if visible && a.queued != "" {
 			text = a.chrome + "┌─ follow-ups ─────────────┐\n│ ○ " + row + " │\n│ " + a.queued + " │\n└──────────────────────────┘\n" + input
-		} else if a.pending {
+		} else if visible {
 			text = a.chrome + "→ [Pasted text #1 +35 lines]\n"
 		}
 		return json.Marshal(map[string]any{"text": text, "complete": true, "how": "screen"})
@@ -113,11 +118,11 @@ func (a *fakeAgent) submit() {
 }
 
 func fastConfirm(t *testing.T) {
-	window, poll, settle, settlePolls, resubmit := confirmWindow, confirmPoll, settleWindow, settlePoll, resubmitAfter
-	confirmWindow, confirmPoll, resubmitAfter = 300*time.Millisecond, time.Millisecond, 20*time.Millisecond
+	window, poll, settle, settlePolls, resubmit, maxWait, quiet := confirmWindow, confirmPoll, settleWindow, settlePoll, resubmitAfter, resubmitMaxWait, confirmQuiet
+	confirmWindow, confirmPoll, resubmitAfter, resubmitMaxWait, confirmQuiet = 300*time.Millisecond, time.Millisecond, 5*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
 	settleWindow, settlePoll = 300*time.Millisecond, time.Millisecond
 	t.Cleanup(func() {
-		confirmWindow, confirmPoll, settleWindow, settlePoll, resubmitAfter = window, poll, settle, settlePolls, resubmit
+		confirmWindow, confirmPoll, settleWindow, settlePoll, resubmitAfter, resubmitMaxWait, confirmQuiet = window, poll, settle, settlePolls, resubmit, maxWait, quiet
 	})
 }
 
@@ -422,4 +427,118 @@ func TestPendingDeliveryMarkerDoesNotAutoEnter(t *testing.T) {
 	if !errors.Is(err, ErrInputUnconfirmed) || agent.presses != 0 {
 		t.Fatalf("pending marker was auto-submitted: err=%v presses=%d", err, agent.presses)
 	}
+}
+
+func TestLatePlaceholderIsNotConfirmedBeforeSubmission(t *testing.T) {
+	store := board.Store{Home: t.TempDir()}
+	agent := &fakeAgent{
+		statusless:  true,
+		reportAfter: 1 << 30,
+		readable:    true,
+		renderDelay: 800 * time.Millisecond,
+		ignoreEnter: 3 * time.Second,
+	}
+	err := SendRequest(context.Background(), store, agent.query, "t1", textRequest("10000000000000000000000000000001"), "prompt")
+	if err != nil {
+		t.Fatalf("send failed: %v (sent=%v presses=%d)", err, agent.sent, agent.presses)
+	}
+	if !agent.sent || agent.presses == 0 {
+		t.Fatalf("send returned success before submission: sent=%v presses=%d", agent.sent, agent.presses)
+	}
+}
+
+func TestIgnoredEnterForEightSecondsSubmitsWithBackoff(t *testing.T) {
+	store := board.Store{Home: t.TempDir()}
+	agent := &fakeAgent{
+		statusless:  true,
+		reportAfter: 1 << 30,
+		readable:    true,
+		ignoreEnter: 8 * time.Second,
+	}
+	err := SendRequest(context.Background(), store, agent.query, "t1", textRequest("10000000000000000000000000000002"), "prompt")
+	if err != nil {
+		t.Fatalf("send did not survive 8s of ignored Enters: %v (sent=%v presses=%d)", err, agent.sent, agent.presses)
+	}
+	if !agent.sent || agent.presses == 0 || agent.presses > maxPlaceholderResubmits {
+		t.Fatalf("unexpected submission state: sent=%v presses=%d", agent.sent, agent.presses)
+	}
+}
+
+func TestStuckPlaceholderGivesUpAfterExactMaxPresses(t *testing.T) {
+	var total time.Duration
+	for i := 0; i < maxPlaceholderResubmits; i++ {
+		total += placeholderBackoff(i)
+	}
+	if total >= confirmWindow {
+		t.Fatalf("shipped backoff schedule %s does not fit in confirmWindow %s", total, confirmWindow)
+	}
+	fastConfirm(t)
+	store := board.Store{Home: t.TempDir()}
+	agent := &fakeAgent{statusless: true, reportAfter: 1 << 30, persist: true, readable: true}
+	err := SendRequest(context.Background(), store, agent.query, "t1", textRequest("10000000000000000000000000000003"), "prompt")
+	if !errors.Is(err, ErrInputUnconfirmed) {
+		t.Fatalf("expected ErrInputUnconfirmed, got %v", err)
+	}
+	if agent.presses != maxPlaceholderResubmits {
+		t.Fatalf("pressed Enter %d times, want %d", agent.presses, maxPlaceholderResubmits)
+	}
+}
+
+func TestWatchdogRetriesOwnedPlaceholderThenStallsAndSkipsUnowned(t *testing.T) {
+	t.Run("owned placeholder", func(t *testing.T) {
+		agent := &fakeAgent{statusless: true, readable: true, pending: true, persist: true}
+		s, p, req := runningCursorOnCloud(t, agent)
+		if err := beginDelivery(s.Store, req.Session); err != nil {
+			t.Fatal(err)
+		}
+		if err := finishDelivery(s.Store, req.Session); err != nil {
+			t.Fatal(err)
+		}
+		t0 := req.Runs[len(req.Runs)-1].Started
+		at := t0
+		s.Now = func() time.Time { return at }
+		s.Store.Now = s.Now
+		step(t, s)
+		if agent.presses != 0 {
+			t.Fatalf("pressed immediately before hold: presses=%d", agent.presses)
+		}
+		for i := 1; i <= watchdogMaxEnters; i++ {
+			at = at.Add(watchdogHold)
+			step(t, s)
+			if agent.presses != i {
+				t.Fatalf("step %d: presses=%d, want %d", i, agent.presses, i)
+			}
+		}
+		at = at.Add(watchdogHold)
+		step(t, s)
+		got, err := s.Store.Request(p.ID, req.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agent.presses != watchdogMaxEnters {
+			t.Fatalf("exceeded max watchdog Enters: presses=%d, want %d", agent.presses, watchdogMaxEnters)
+		}
+		if got.Status != board.NeedsYou || got.Runs[len(got.Runs)-1].State != "stalled" || got.Failure != watchdogReason {
+			t.Fatalf("expected stalled run with reason %q, got status=%s state=%s failure=%q", watchdogReason, got.Status, got.Runs[len(got.Runs)-1].State, got.Failure)
+		}
+	})
+	t.Run("unowned placeholder", func(t *testing.T) {
+		agent := &fakeAgent{statusless: true, readable: true, pending: true, persist: true}
+		s, p, req := runningCursorOnCloud(t, agent)
+		t0 := req.Runs[len(req.Runs)-1].Started
+		at := t0
+		s.Now = func() time.Time { return at }
+		s.Store.Now = s.Now
+		for i := 0; i < 5; i++ {
+			step(t, s)
+			at = at.Add(watchdogHold)
+		}
+		got, err := s.Store.Request(p.ID, req.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agent.presses != 0 || got.Status != board.Working {
+			t.Fatalf("unowned draft was touched: presses=%d status=%s failure=%q", agent.presses, got.Status, got.Failure)
+		}
+	})
 }
