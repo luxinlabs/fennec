@@ -1,12 +1,14 @@
 package fennecmobile
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,7 +18,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fennec/internal/chatlog"
 	"fennec/internal/commandstream"
 	"fennec/internal/transcript"
 	"golang.org/x/crypto/ssh"
@@ -99,8 +100,41 @@ func TestTranscriptLongHistoryOverIndependentSSHAndIncremental(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reader := chatlog.Local()
-	reader.LazyImages = true
+	readTranscriptJSON := func(offset int64) (string, error) {
+		file, openErr := os.Open(logPath)
+		if openErr != nil {
+			return "", openErr
+		}
+		defer file.Close()
+		start := offset
+		if start < 0 {
+			start = 0
+		}
+		if _, seekErr := file.Seek(start, io.SeekStart); seekErr != nil {
+			return "", seekErr
+		}
+		items := []transcript.Item{}
+		br := bufio.NewReaderSize(file, 64<<10)
+		var consumed int64
+		for {
+			line, rErr := br.ReadBytes('\n')
+			if len(line) > 0 && line[len(line)-1] == '\n' {
+				items = append(items, transcript.Parse(line[:len(line)-1], start+consumed)...)
+				consumed += int64(len(line))
+			}
+			if rErr != nil {
+				break
+			}
+		}
+		b, mErr := json.Marshal(map[string]any{
+			"items":   items,
+			"offset":  start + consumed,
+			"reset":   offset < 0,
+			"path":    logPath,
+			"version": transcript.Version,
+		})
+		return string(b), mErr
+	}
 	var plainChannels atomic.Int32
 	var residentCalls atomic.Int32
 	var initialWireBytes atomic.Int64
@@ -143,7 +177,7 @@ func TestTranscriptLongHistoryOverIndependentSSHAndIncremental(t *testing.T) {
 					break
 				}
 			}
-			out, readErr := reader.ReadPath("t1", "abc-def", logPath, offset)
+			out, readErr := readTranscriptJSON(offset)
 			if readErr != nil {
 				_, _ = ch.Stderr().Write([]byte(readErr.Error() + "\n"))
 				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{1}))
