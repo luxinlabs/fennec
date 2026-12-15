@@ -612,7 +612,9 @@ func (b boardClient) call(ctx context.Context, method, path string, body any) (j
 		return nil, &control.Fault{Code: "conflict", Message: "Changed elsewhere; refresh"}
 	case status == http.StatusBadRequest && refusedModel(data) != "":
 		// FEN-743: why the model can't run, not a generic "invalid".
-		return nil, &control.Fault{Code: board.ModelRefused, Message: refusedModel(data)}
+		reason := refusedModel(data)
+		log.Printf("board.call method=%s path=%q %s: %s", method, path, board.ModelRefused, reason)
+		return nil, &control.Fault{Code: board.ModelRefused, Message: reason}
 	case status >= 400 && status < 500:
 		return nil, &control.Fault{Code: "invalid_params", Message: "Check the values and try again"}
 	case status >= 500:

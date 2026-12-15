@@ -98,11 +98,42 @@ func fenSessionCommand(args []string, output io.Writer) error {
 			}
 			client = &control.Client{Socket: socket}
 		}
-		if method == "board.call" && params["method"] == "GET" {
-			return callBoardWaiting(ctx, *client, method, params, into)
-		}
-		return client.Call(ctx, method, params, into)
+		return callSessionControl(ctx, *client, method, params, into)
 	})
+}
+
+func callSessionControl(ctx context.Context, client control.Client, method string, params map[string]any, into any) error {
+	if method == "board.call" && params["method"] == "GET" {
+		return callBoardWaiting(ctx, client, method, params, into)
+	}
+	if method == "board.call" && params != nil {
+		if deadline, ok := ctx.Deadline(); ok {
+			attempt := make(map[string]any, len(params)+1)
+			for key, value := range params {
+				attempt[key] = value
+			}
+			attempt["timeout_ms"] = max(time.Until(deadline).Milliseconds(), 1)
+			params = attempt
+		}
+	}
+	return client.Call(ctx, method, params, into)
+}
+
+// attachTimeoutFor scales the default timeout when --attach is used without an
+// explicit --timeout: attachments upload in 128 KiB chunks over the resident
+// channel, so a large attachment outlasts the plain 60s default. It keeps base
+// unchanged when totalBytes <= 0, adds 1s per 64 KiB, and caps at BoardMaxTimeout.
+func attachTimeoutFor(base time.Duration, totalBytes int64) time.Duration {
+	if totalBytes <= 0 {
+		return base
+	}
+	const bytesPerSecond = 64 << 10
+	capTimeout := max(base, control.BoardMaxTimeout)
+	if totalBytes/bytesPerSecond >= int64(capTimeout/time.Second) {
+		return capTimeout
+	}
+	extra := time.Duration((totalBytes+bytesPerSecond-1)/bytesPerSecond) * time.Second
+	return min(base+extra, capTimeout)
 }
 
 var sessionProjectID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
@@ -326,14 +357,25 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 	}
 	verb := "POST"
 	var payload any
+	var prepared []preparedAttach
+	if action == "create" || action == "steer" {
+		var err error
+		prepared, err = prepareAttachFiles(attachFiles, invalid)
+		if err != nil {
+			return err
+		}
+		if !explicitTimeout && len(prepared) > 0 {
+			var total int64
+			for _, file := range prepared {
+				total += file.size
+			}
+			*timeout = attachTimeoutFor(*timeout, total)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	switch action {
 	case "create", "steer":
-		prepared, err := prepareAttachFiles(attachFiles, invalid)
-		if err != nil {
-			return err
-		}
 		value, err := readBody()
 		if err != nil {
 			return err
@@ -544,6 +586,7 @@ func sessionScreenText(result json.RawMessage) (string, bool) {
 type preparedAttach struct {
 	path string
 	name string
+	size int64
 }
 
 // prepareAttachFiles validates --attach values locally before any daemon call.
@@ -591,7 +634,7 @@ func prepareAttachFiles(values []string, invalid func(string) error) ([]prepared
 			return nil, invalid("Duplicate --attach path")
 		}
 		seen[abs] = true
-		out = append(out, preparedAttach{path: abs, name: name})
+		out = append(out, preparedAttach{path: abs, name: name, size: info.Size()})
 	}
 	return out, nil
 }

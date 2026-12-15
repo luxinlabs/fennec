@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"fennec/internal/board"
+	"fennec/internal/control"
 )
 
 func TestSessionAttachImportsAndPostsAttachments(t *testing.T) {
@@ -271,4 +273,110 @@ func mustJSON(t *testing.T, value any) []byte {
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestSessionCallerForwardsTimeoutOnNonGETBoardCall(t *testing.T) {
+	type seen struct {
+		timeoutMS int64
+		budget    time.Duration
+	}
+	got := make(chan seen, 1)
+	client := serveBoardForTest(t, map[string]control.Handler{
+		"board.call": func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var params struct {
+				TimeoutMS int64 `json:"timeout_ms"`
+			}
+			_ = json.Unmarshal(raw, &params)
+			deadline, _ := ctx.Deadline()
+			got <- seen{params.TimeoutMS, time.Until(deadline)}
+			return "ok", nil
+		},
+	})
+
+	for _, test := range []struct {
+		name       string
+		timeout    time.Duration
+		wantParam  time.Duration
+		wantBudget time.Duration
+	}{
+		{"180s POST", 180 * time.Second, 180 * time.Second, 180 * time.Second},
+		{"above cap", 15 * time.Minute, 15 * time.Minute, control.BoardMaxTimeout},
+		{"no deadline", 0, 0, control.BoardDefaultTimeout},
+	} {
+		ctx := context.Background()
+		if test.timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, test.timeout)
+			defer cancel()
+		}
+		params := map[string]any{"method": "POST", "path": "/v1/projects/p/requests", "body": map[string]any{}}
+		var result string
+		if err := callSessionControl(ctx, client, "board.call", params, &result); err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if _, mutated := params["timeout_ms"]; mutated {
+			t.Fatalf("%s: caller params map was mutated", test.name)
+		}
+		observed := <-got
+		if test.wantParam == 0 {
+			if observed.timeoutMS != 0 {
+				t.Fatalf("%s: unexpected timeout_ms %d", test.name, observed.timeoutMS)
+			}
+		} else if param := time.Duration(observed.timeoutMS) * time.Millisecond; param < test.wantParam-5*time.Second || param > test.wantParam {
+			t.Fatalf("%s: timeout_ms %d, want about %s", test.name, observed.timeoutMS, test.wantParam)
+		}
+		if observed.budget < test.wantBudget-5*time.Second || observed.budget > test.wantBudget {
+			t.Fatalf("%s: handler budget %s, want about %s", test.name, observed.budget, test.wantBudget)
+		}
+	}
+
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	var result string
+	if err := callSessionControl(expired, client, "board.call", map[string]any{"method": "POST", "path": "/v1/projects/p/requests"}, &result); err == nil {
+		t.Fatal("expired deadline unexpectedly succeeded")
+	}
+}
+
+func TestSessionAttachScalesDefaultTimeout(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "big.bin")
+	if err := os.WriteFile(big, make([]byte, board.MaxFileBytes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	attachment := board.Attachment{ID: strings.Repeat("a", 64), Name: "big.bin", MediaType: "application/octet-stream", Size: board.MaxFileBytes}
+
+	for _, test := range []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{"8 MiB default", []string{"create", "--project", "p", "--title", "T", "--body", "B", "--attach", big, "--local", "--json"}, attachTimeoutFor(time.Minute, board.MaxFileBytes)},
+		{"no attach default", []string{"create", "--project", "p", "--title", "T", "--body", "B", "--local", "--json"}, time.Minute},
+		{"explicit timeout wins", []string{"create", "--project", "p", "--title", "T", "--body", "B", "--attach", big, "--timeout", "4m", "--local", "--json"}, 4 * time.Minute},
+	} {
+		var left time.Duration
+		err := runSessionCommand(test.args, strings.NewReader(""), io.Discard, func(ctx context.Context, method string, _ map[string]any, into any) error {
+			if method == "board.attachment.import" {
+				return json.Unmarshal(mustJSON(t, attachment), into)
+			}
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatalf("%s: missing deadline", test.name)
+			}
+			left = time.Until(deadline)
+			return json.Unmarshal([]byte(`{}`), into)
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if left < test.want-5*time.Second || left > test.want {
+			t.Fatalf("%s: deadline %s, want about %s", test.name, left, test.want)
+		}
+	}
+	if got := attachTimeoutFor(time.Minute, board.MaxFileBytes); got <= time.Minute {
+		t.Fatalf("8 MiB timeout %s did not exceed 1m default", got)
+	}
+	if got := attachTimeoutFor(time.Minute, 8*board.MaxFileBytes); got != control.BoardMaxTimeout {
+		t.Fatalf("max attachments timeout %s, want %s", got, control.BoardMaxTimeout)
+	}
 }
