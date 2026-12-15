@@ -48,12 +48,11 @@ const (
 	MaxLine = 32 << 20
 	// How far back the first read looks. Only the lines it keeps are parsed.
 	InitialWindow = 16 << 20
-	// InitialMaxItems and InitialMaxBytes bound the first read (offset < 0)
-	// so a long session loads quickly over a paced mobile link instead of
-	// timing out. The returned offset still points at the end of the log so
-	// incremental reads continue from there.
-	InitialMaxItems = 400
-	InitialMaxBytes = 512 << 10
+	// InitialMaxBytes bounds the parsed JSON size of an initial read (offset < 0)
+	// so pathological multi-megabyte replies do not time out over a paced mobile
+	// link, without truncating normal long sessions. The returned offset still
+	// points at the end of the log so incremental reads continue from there.
+	InitialMaxBytes = 2 << 20
 	maxInitialScan  = 4 * InitialWindow
 	pathTTL         = 10 * time.Second
 )
@@ -318,13 +317,17 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 		return localReadFunc(r, address, sessionID, path, offset, limit)
 	}
 	file := ShellQuote(path)
+	filter := keepLines
+	if isAgyTranscriptPath(path) {
+		filter = keepLinesAgy
+	}
 	var command string
 	if offset < 0 {
 		command = fmt.Sprintf(`s=$(stat -c %%s %s) && st=$((s > %d ? s - %d : 0)) && echo "$s $st" && tail -c +$((st + 1)) %s | LC_ALL=C awk -v skip=$((st > 0)) %s`,
-			file, InitialWindow, InitialWindow, file, keepLines)
+			file, InitialWindow, InitialWindow, file, filter)
 	} else {
 		command = fmt.Sprintf(`s=$(stat -c %%s %s) && echo "$s %d" && if [ "$s" -ge %d ]; then tail -c +%d %s | head -c %d | LC_ALL=C awk -v skip=0 %s; fi`,
-			file, offset, offset, offset+1, file, limit, keepLines)
+			file, offset, offset, offset+1, file, limit, filter)
 	}
 	command = `[ -e ` + file + ` ] || { printf '__FENNEC_TRANSCRIPT_PENDING__\n'; exit 0; }; ` + command
 	raw, err := r.Run(command)
@@ -362,15 +365,17 @@ func (r *Reader) readLimit(address, sessionID, path string, offset, limit int64)
 	return string(result), err
 }
 
-// trimInitialItems bounds an initial tail read (offset < 0) to the newest
-// InitialMaxItems items and roughly InitialMaxBytes of JSON payload, always
-// keeping at least the newest item so a single long reply is never hidden.
+// isAgyTranscriptPath reports whether path is an Antigravity CLI transcript.
+func isAgyTranscriptPath(path string) bool {
+	return strings.HasSuffix(path, "/.system_generated/logs/transcript_full.jsonl")
+}
+
+// trimInitialItems bounds an initial tail read (offset < 0) to roughly
+// InitialMaxBytes of JSON payload, always keeping at least the newest item so
+// a single long reply is never hidden.
 func trimInitialItems(items []transcript.Item) []transcript.Item {
 	if len(items) == 0 {
 		return items
-	}
-	if len(items) > InitialMaxItems {
-		items = items[len(items)-InitialMaxItems:]
 	}
 	budget := InitialMaxBytes
 	used := 0
@@ -397,7 +402,11 @@ func trimInitialItems(items []transcript.Item) []transcript.Item {
 // began, then "@end <bytes> <last line length>". Tool results that carry a
 // message sent mid-turn are kept. skip=1 drops the first line,
 // which a read from the middle of the log starts inside.
-const keepLines = `'{ n = length($0) + 1; if (!(NR == 1 && skip) && ($0 !~ /"type":"tool_result"|"role":"toolResult"|"type":"function_call_output"|"type":"custom_tool_call_output"|"type":"tool.result"|"type":"llm.tools_snapshot"|"type":"tool_select.initialized"|"type":"profile.bind"|"type":"GENERIC"/ || index($0, "The user sent a new message while you were working"))) printf "%d %s\n", off, $0; off += n; last = n } END { printf "@end %d %d\n", off, last }'`
+const keepLines = `'{ n = length($0) + 1; if (!(NR == 1 && skip) && ($0 !~ /"type":"tool_result"|"role":"toolResult"|"type":"function_call_output"|"type":"custom_tool_call_output"|"type":"tool.result"|"type":"llm.tools_snapshot"|"type":"tool_select.initialized"|"type":"profile.bind"/ || index($0, "The user sent a new message while you were working"))) printf "%d %s\n", off, $0; off += n; last = n } END { printf "@end %d %d\n", off, last }'`
+
+// keepLinesAgy extends keepLines for Antigravity CLI logs, where GENERIC lines
+// only carry tool output and are never rendered.
+const keepLinesAgy = `'{ n = length($0) + 1; if (!(NR == 1 && skip) && ($0 !~ /"type":"tool_result"|"role":"toolResult"|"type":"function_call_output"|"type":"custom_tool_call_output"|"type":"tool.result"|"type":"llm.tools_snapshot"|"type":"tool_select.initialized"|"type":"profile.bind"|"type":"GENERIC"/ || index($0, "The user sent a new message while you were working"))) printf "%d %s\n", off, $0; off += n; last = n } END { printf "@end %d %d\n", off, last }'`
 
 // ParseKeptLines reads keepLines' output after a "<size> <start>" header and
 // returns the items and the offset to read from next. A last line without a

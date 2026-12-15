@@ -308,16 +308,29 @@ func TestResolveLocalTranscriptAgyFallsBackFromChildCwd(t *testing.T) {
 
 func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "transcript_full.jsonl")
+	path := filepath.Join(dir, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 1. Write 500 user+agent pairs plus GENERIC tool outputs so initial items > InitialMaxItems.
+	// Verify GENERIC filtering is scoped only to agy logs.
+	genericSample := []byte(`{"type":"GENERIC","content":"tool output"}`)
+	if keepTranscriptLine(genericSample, true) {
+		t.Fatal("expected GENERIC line to be skipped for agy logs")
+	}
+	if !keepTranscriptLine(genericSample, false) {
+		t.Fatal("expected GENERIC line to remain untouched for non-agy logs")
+	}
+	// 1. Write 260 turns (~3 MiB parsed JSON) plus GENERIC tool outputs so initial
+	//    read exercises InitialMaxBytes without truncating typical sessions.
+	replyBody := strings.Repeat("detailed answer text ", 500)
 	for i := 0; i < 260; i++ {
 		fmt.Fprintf(f, `{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:00:00Z","content":"<USER_REQUEST>\nQuestion %d\n</USER_REQUEST>"}`+"\n", i)
 		fmt.Fprintf(f, `{"type":"GENERIC","created_at":"2026-12-15T03:00:01Z","content":"%s"}`+"\n", strings.Repeat("tool-output-", 20))
-		fmt.Fprintf(f, `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T03:00:02Z","content":"Answer %d"}`+"\n", i)
+		fmt.Fprintf(f, `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T03:00:02Z","content":"Answer %d %s"}`+"\n", i, replyBody)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
@@ -336,10 +349,10 @@ func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *tes
 	if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
 		t.Fatal(err)
 	}
-	if !chunk.Reset || len(chunk.Items) == 0 || len(chunk.Items) > InitialMaxItems {
-		t.Fatalf("unexpected initial chunk: reset=%v items=%d max=%d", chunk.Reset, len(chunk.Items), InitialMaxItems)
+	if !chunk.Reset || len(chunk.Items) == 0 || len(raw) > InitialMaxBytes+(64<<10) {
+		t.Fatalf("unexpected initial chunk: reset=%v items=%d rawBytes=%d", chunk.Reset, len(chunk.Items), len(raw))
 	}
-	if chunk.Items[len(chunk.Items)-1].Kind != "end" || chunk.Items[len(chunk.Items)-2].Text != "Answer 259" {
+	if chunk.Items[len(chunk.Items)-1].Kind != "end" || !strings.HasPrefix(chunk.Items[len(chunk.Items)-2].Text, "Answer 259 ") {
 		t.Fatalf("expected newest items at tail, got last two: %+v", chunk.Items[len(chunk.Items)-2:])
 	}
 
@@ -367,6 +380,88 @@ func TestLocalReadLongAgyTranscriptBoundsInitialAndContinuesIncrementally(t *tes
 	}
 	if inc.Reset || len(inc.Items) != 1 || inc.Items[0].Text != "Follow-up" || inc.Offset <= chunk.Offset {
 		t.Fatalf("unexpected incremental chunk: %+v", inc)
+	}
+}
+
+func TestLocalReadInitialHandlesOversizedStraddlingLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Prefix of 2 MiB + a single 18 MiB PLANNER_RESPONSE line (> InitialWindow, < MaxLine).
+	prefix := `{"type":"GENERIC","content":"` + strings.Repeat("p", 2<<20) + "\"}\n"
+	if _, err := f.WriteString(prefix); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-15T03:00:00Z","content":"huge-reply-`); err != nil {
+		t.Fatal(err)
+	}
+	meg := []byte(strings.Repeat("a", 1<<20))
+	for range 18 {
+		if _, err := f.Write(meg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.WriteString("\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileSize := info.Size()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := Local().ReadPath("t1", "abc-def", path, -1)
+	if err != nil {
+		t.Fatalf("ReadPath failed on oversized straddling line: %v", err)
+	}
+	var chunk struct {
+		Items  []transcript.Item `json:"items"`
+		Offset int64             `json:"offset"`
+		Reset  bool              `json:"reset"`
+	}
+	if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+		t.Fatal(err)
+	}
+	if !chunk.Reset || len(chunk.Items) == 0 || chunk.Offset != fileSize {
+		t.Fatalf("expected oversized straddling line to be parsed, got items=%d offset=%d want=%d", len(chunk.Items), chunk.Offset, fileSize)
+	}
+}
+
+func TestLocalReadInitialErrorsInsteadOfBlankBeyondMaxScan(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-15T03:00:00Z","content":"<USER_REQUEST>\nVery old prompt\n</USER_REQUEST>"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Write >maxInitialScan (65 MiB) of GENERIC lines so backward scan cannot reach the old prompt.
+	genericLine := `{"type":"GENERIC","content":"` + strings.Repeat("x", 1<<20) + "\"}\n"
+	for range 65 {
+		if _, err := f.WriteString(genericLine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if raw, err := Local().ReadPath("t1", "abc-def", path, -1); err == nil {
+		t.Fatalf("expected error instead of silent empty response when history lies beyond maxInitialScan, got: %s", raw)
 	}
 }
 

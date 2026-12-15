@@ -243,19 +243,20 @@ type Sessions struct {
 	auth          *Auth
 	directory     string
 
-	mu             sync.Mutex
-	client         *ssh.Client
-	iosUsage       *iosUsageAttempt
-	runtimeID      string
-	token          string
-	log            *chatlog.Reader // reads chats when the cloud's fennec-terminal is older
-	oldTerminal    bool            // its fennec-terminal has no transcript command
-	legacyBoard    atomic.Bool     // its fennec-terminal has no /v1/workspaces routes
-	metrics        cloudruntime.RemoteSampler
-	residentMu     sync.Mutex
-	residentClient *ssh.Client
-	transport      *terminalstream.Transport
-	residentBusy   bool
+	mu              sync.Mutex
+	client          *ssh.Client
+	iosUsage        *iosUsageAttempt
+	runtimeID       string
+	token           string
+	log             *chatlog.Reader // reads chats when the cloud's fennec-terminal is older
+	oldTerminal     bool            // its fennec-terminal has no transcript command
+	plainTranscript bool            // remote host lacks bash/gzip for compressed transcript reads
+	legacyBoard     atomic.Bool     // its fennec-terminal has no /v1/workspaces routes
+	metrics         cloudruntime.RemoteSampler
+	residentMu      sync.Mutex
+	residentClient  *ssh.Client
+	transport       *terminalstream.Transport
+	residentBusy    bool
 
 	// suspect: the app was in the background (Suspend), so the connection
 	// may have died while it was suspended. The next use checks it first

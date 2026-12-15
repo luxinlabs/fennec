@@ -53,21 +53,32 @@ func (s *Sessions) Transcript(address, sessionID string, offset int64) (out0 str
 	}
 	s.mu.Lock()
 	old := s.oldTerminal
+	plain := s.plainTranscript
 	s.mu.Unlock()
 	if !old {
 		cmd := `"$HOME/.local/fennec/bin/fennec-terminal" transcript ` + address + " " + sessionID + " " + strconv.FormatInt(offset, 10) + " --lazy-images"
-		raw, err := s.read(`bash -o pipefail -c '` + cmd + ` | gzip -c'`)
-		if err == nil {
-			reader, gzErr := gzip.NewReader(bytes.NewReader(raw))
-			if gzErr != nil {
-				return "", gzErr
+		var raw []byte
+		if !plain {
+			raw, err = s.read(transcriptCompressedCommand(cmd))
+			if err == nil {
+				decoded, gzErr := gunzipBytes(raw)
+				if gzErr != nil {
+					return "", gzErr
+				}
+				return strings.TrimSpace(string(decoded)), nil
 			}
-			decoded, readErr := io.ReadAll(reader)
-			_ = reader.Close()
-			if readErr != nil {
-				return "", readErr
+			if isCompressionUnavailable(err) {
+				s.mu.Lock()
+				s.plainTranscript = true
+				s.mu.Unlock()
+				plain = true
 			}
-			return strings.TrimSpace(string(decoded)), nil
+		}
+		if plain {
+			raw, err = s.read("exec " + cmd)
+			if err == nil {
+				return strings.TrimSpace(string(raw)), nil
+			}
 		}
 		if !strings.Contains(err.Error(), oldTerminal) {
 			return "", err
@@ -77,6 +88,30 @@ func (s *Sessions) Transcript(address, sessionID string, offset int64) (out0 str
 		s.mu.Unlock()
 	}
 	return s.stepwise().Read(address, sessionID, offset)
+}
+
+func transcriptCompressedCommand(cmd string) string {
+	return `bash -o pipefail -c '` + cmd + ` | gzip -c'`
+}
+
+func gunzipBytes(raw []byte) ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+}
+
+func isCompressionUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "gzip") && !strings.Contains(msg, "bash") {
+		return false
+	}
+	return strings.Contains(msg, "not found") || strings.Contains(msg, "no such file or directory")
 }
 
 // TranscriptImage returns the data: URL behind an image reference that

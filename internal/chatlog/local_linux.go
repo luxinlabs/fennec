@@ -369,12 +369,15 @@ var (
 		[]byte(`"type":"llm.tools_snapshot"`),
 		[]byte(`"type":"tool_select.initialized"`),
 		[]byte(`"type":"profile.bind"`),
-		[]byte(`"type":"GENERIC"`),
 	}
+	agyGenericMark         = []byte(`"type":"GENERIC"`)
 	midTurnUserMessageMark = []byte("The user sent a new message while you were working")
 )
 
-func keepTranscriptLine(line []byte) bool {
+func keepTranscriptLine(line []byte, isAgy bool) bool {
+	if isAgy && bytes.Contains(line, agyGenericMark) {
+		return false
+	}
 	for _, mark := range dropTranscriptMarks {
 		if bytes.Contains(line, mark) {
 			return bytes.Contains(line, midTurnUserMessageMark)
@@ -420,7 +423,8 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 		}
 	}
 
-	items, consumed, retryMaxLine, err := readLocalWindow(f, start, available, skipFirst, offset, size, limit)
+	isAgy := isAgyTranscriptPath(path)
+	items, consumed, retryMaxLine, err := readLocalWindow(f, start, available, available, skipFirst, offset, size, limit, isAgy)
 	if err != nil {
 		f.Close()
 		r.forget(address, sessionID)
@@ -444,15 +448,31 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 			if windowStart < minStart {
 				windowStart = minStart
 			}
-			prevItems, _, _, scanErr := readLocalWindow(f, windowStart, windowEnd-windowStart, windowStart > 0, -1, size, limit)
+			// Allow a single displayable line up to MaxLine that straddles
+			// windowEnd to finish rather than getting clipped at the boundary.
+			readCap := (windowEnd - windowStart) + MaxLine
+			if remaining := size - windowStart; readCap > remaining {
+				readCap = remaining
+			}
+			prevItems, prevConsumed, _, scanErr := readLocalWindow(f, windowStart, readCap, windowEnd-windowStart, windowStart > 0, -1, size, limit, isAgy)
 			if scanErr != nil {
 				break
+			}
+			if windowStart+prevConsumed > endPosition {
+				endPosition = windowStart + prevConsumed
 			}
 			if len(prevItems) > 0 {
 				items = prevItems
 				break
 			}
 			windowEnd = windowStart
+		}
+		// If unread history remains earlier than maxInitialScan (or a trailing
+		// line exceeded MaxLine), surface an error so clients show their
+		// existing unavailable/open-terminal fallback instead of a blank chat.
+		if len(items) == 0 && (minStart > 0 || endPosition < size) {
+			f.Close()
+			return "", errors.New("conversation log has no readable messages in the recent window")
 		}
 	}
 	f.Close()
@@ -477,7 +497,7 @@ func localReadLimit(r *Reader, address, sessionID, path string, offset, limit in
 	return string(result), err
 }
 
-func readLocalWindow(f *os.File, start, available int64, skipFirst bool, offset, size, limit int64) ([]transcript.Item, int64, bool, error) {
+func readLocalWindow(f *os.File, start, available, stopAfter int64, skipFirst bool, offset, size, limit int64, isAgy bool) ([]transcript.Item, int64, bool, error) {
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return nil, 0, false, err
 	}
@@ -501,10 +521,13 @@ func readLocalWindow(f *os.File, start, available int64, skipFirst bool, offset,
 			}
 			lineNum++
 			body := rawLine[:len(rawLine)-1]
-			if !(lineNum == 1 && skipFirst) && keepTranscriptLine(body) {
+			if !(lineNum == 1 && skipFirst) && keepTranscriptLine(body, isAgy) {
 				items = append(items, transcript.Parse(body, start+consumed)...)
 			}
 			consumed += int64(len(rawLine))
+			if stopAfter > 0 && consumed >= stopAfter {
+				break
+			}
 		}
 		if readErr != nil {
 			break
