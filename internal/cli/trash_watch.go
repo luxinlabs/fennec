@@ -14,19 +14,26 @@ import (
 	"time"
 )
 
+func bundlePathFromExecutable(exe string) string {
+	cleaned := filepath.Clean(exe)
+	if !filepath.IsAbs(cleaned) || filepath.Base(filepath.Dir(cleaned)) != "MacOS" {
+		return ""
+	}
+	if app := filepath.Dir(filepath.Dir(filepath.Dir(cleaned))); strings.EqualFold(filepath.Ext(app), ".app") {
+		return app
+	}
+	return ""
+}
+
 // installedBundleForTrashWatch returns the canonical .app bundle path only when
 // control-daemon was launched from a real installed macOS bundle (never /tmp,
 // Trash, or a repository build/ staging bundle).
 func installedBundleForTrashWatch(arg0, home string) string {
-	if runtime.GOOS != "darwin" || !filepath.IsAbs(arg0) {
+	if runtime.GOOS != "darwin" {
 		return ""
 	}
-	cleaned := filepath.Clean(arg0)
-	if filepath.Base(filepath.Dir(cleaned)) != "MacOS" {
-		return ""
-	}
-	app := filepath.Dir(filepath.Dir(filepath.Dir(cleaned)))
-	if !strings.EqualFold(filepath.Ext(app), ".app") {
+	app := bundlePathFromExecutable(arg0)
+	if app == "" {
 		return ""
 	}
 	if installation.RequiresInstallation(app, os.TempDir(), false) {
@@ -80,6 +87,15 @@ func bundleRemovedOrTrashed(app string, currentExecutable func() string) bool {
 	return false
 }
 
+func bundleInstalledAt(app string) bool {
+	info, err := os.Stat(filepath.Join(app, "Contents/MacOS/fen"))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	id, err := uninstall.BundleID(app)
+	return err == nil && id == "com.runta.fennec"
+}
+
 func cleanupLocalAfterTrash(home, app string, entries []string, bootout func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -113,11 +129,15 @@ func watchInstalledApplication(ctx context.Context, interval time.Duration, home
 			if misses < 2 {
 				continue
 			}
-			var managed []string
-			if entries != nil {
-				managed = entries(home)
+			// A Fennec bundle back at app (replaced in Finder) or at another
+			// standard location means a reinstall or move: stop, keep the setup.
+			if !bundleInstalledAt(app) && !otherInstalledApplication(home, app) {
+				var managed []string
+				if entries != nil {
+					managed = entries(home)
+				}
+				cleanupLocalAfterTrash(home, app, managed, bootout)
 			}
-			cleanupLocalAfterTrash(home, app, managed, bootout)
 			if onRemoved != nil {
 				onRemoved()
 			}
@@ -126,19 +146,41 @@ func watchInstalledApplication(ctx context.Context, interval time.Duration, home
 	}
 }
 
-func startTrashWatcher(ctx context.Context, cancel context.CancelFunc, home, arg0 string) {
-	app := installedBundleForTrashWatch(arg0, home)
-	if app == "" {
-		return
+func stopIfStartedInTrash(home, arg0, liveExe string, entries func(string) []string, bootout func(), onRemoved func()) bool {
+	if !pathHasTrashSegment(arg0) && !pathHasTrashSegment(liveExe) {
+		return false
 	}
-	go watchInstalledApplication(ctx, 2*time.Second, home, app, func() string {
-		exe, _ := os.Executable()
-		return exe
-	}, agent.ManagedEntryPaths, func() {
+	app := bundlePathFromExecutable(arg0)
+	if app == "" {
+		app = bundlePathFromExecutable(liveExe)
+	}
+	if app != "" && !otherInstalledApplication(home, app) {
+		var managed []string
+		if entries != nil {
+			managed = entries(home)
+		}
+		cleanupLocalAfterTrash(home, app, managed, bootout)
+	}
+	if onRemoved != nil {
+		onRemoved()
+	}
+	return true
+}
+
+func startTrashWatcher(ctx context.Context, cancel context.CancelFunc, home, arg0 string) {
+	bootout := func() {
 		if runtime.GOOS == "darwin" {
 			step, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
 			_ = exec.CommandContext(step, "/bin/launchctl", "bootout", daemonTarget()).Run()
 		}
-	}, cancel)
+	}
+	app := installedBundleForTrashWatch(arg0, home)
+	if app == "" {
+		if liveExe := liveExecutablePath(); runtime.GOOS == "darwin" && (pathHasTrashSegment(arg0) || pathHasTrashSegment(liveExe)) {
+			go stopIfStartedInTrash(home, arg0, liveExe, agent.ManagedEntryPaths, bootout, cancel)
+		}
+		return
+	}
+	go watchInstalledApplication(ctx, 2*time.Second, home, app, liveExecutablePath, agent.ManagedEntryPaths, bootout, cancel)
 }

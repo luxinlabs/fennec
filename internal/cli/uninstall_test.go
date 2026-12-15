@@ -135,3 +135,73 @@ func TestUninstallCommandStandaloneDefaultAndPurge(t *testing.T) {
 		t.Fatalf("purge output claimed config was kept: %q", out.String())
 	}
 }
+
+func TestStandaloneUninstallStopsMacAppServicesAndRemovesLaunchAgentPlists(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	writeFile := func(rel, body string, mode os.FileMode) string {
+		p := filepath.Join(home, rel)
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte(body), mode)
+		return p
+	}
+	fen := writeFile(".local/bin/fen", "x", 0755)
+	config := writeFile(".config/fennec/settings.json", `{"ok":true}`, 0600)
+	app := filepath.Join(home, "Applications/Fennec.app")
+	createTrashFixtureApp(t, app)
+	loginLog := filepath.Join(home, "login-item.log")
+	writeFile("Applications/Fennec.app/Contents/MacOS/Fennec", "#!/bin/sh\necho \"$*\" >> '"+loginLog+"'\nif [ \"$2\" = status ]; then echo '{\"enabled\":true,\"error\":false}'; else echo '{\"enabled\":false,\"error\":false}'; fi\n", 0755)
+	daemonPlistPath := writeFile("Library/LaunchAgents/"+daemonLabel+".plist", string(daemonPlist(filepath.Join(app, "Contents/MacOS/fen"), "/dev/null")), 0644)
+	cleanupPlist := writeFile("Library/LaunchAgents/"+cleanupLabel+".plist", "<plist/>", 0644)
+
+	local, err := uninstall.DiscoverLocal(home, fen, nil, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal: %v", err)
+	}
+	var launchdStopped, controlStopped int
+	ops := standaloneServiceOps{
+		disableLogin: func(ctx context.Context, h string) error { return disableAppLoginItem(ctx, app, true) },
+		stopLaunchd:  func(context.Context, string) error { launchdStopped++; return nil },
+		stopControl:  func(context.Context, string) error { controlStopped++; return nil },
+	}
+	if err := executeStandaloneUninstallWithOps(context.Background(), uninstall.Plan{ID: "standalone-mac", Local: local}, uninstall.Request{ConfirmLocal: true}, ops); err != nil {
+		t.Fatalf("executeStandaloneUninstallWithOps: %v", err)
+	}
+	if launchdStopped != 1 || controlStopped < 1 {
+		t.Fatalf("expected launchdStopped=1 controlStopped>=1, got %d %d", launchdStopped, controlStopped)
+	}
+	if data, err := os.ReadFile(loginLog); err != nil || !strings.Contains(string(data), "--platform-login-item off") {
+		t.Fatalf("expected login item disable call, got %q err=%v", data, err)
+	}
+	for _, gone := range []string{fen, daemonPlistPath, cleanupPlist} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("%s still present after uninstall", gone)
+		}
+	}
+	if _, err := os.Stat(config); err != nil {
+		t.Fatalf("config removed without --purge: %v", err)
+	}
+}
+
+func TestStandaloneUninstallFailsWhenLaunchAgentStopFails(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	fen := filepath.Join(home, ".local/bin/fen")
+	daemonPlistPath := filepath.Join(home, "Library/LaunchAgents", daemonLabel+".plist")
+	for _, p := range []string{fen, daemonPlistPath} {
+		os.MkdirAll(filepath.Dir(p), 0700)
+		os.WriteFile(p, []byte("x"), 0755)
+	}
+	local, err := uninstall.DiscoverLocal(home, fen, nil, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal: %v", err)
+	}
+	ops := standaloneServiceOps{
+		stopLaunchd: func(context.Context, string) error { return os.ErrPermission },
+		stopControl: func(context.Context, string) error { return nil },
+	}
+	if err := executeStandaloneUninstallWithOps(context.Background(), uninstall.Plan{ID: "fail", Local: local}, uninstall.Request{ConfirmLocal: true}, ops); err == nil || !strings.Contains(err.Error(), "stopping_local") {
+		t.Fatalf("expected stopping_local failure, got %v", err)
+	}
+	if _, err := os.Stat(daemonPlistPath); err != nil {
+		t.Fatalf("plist removed despite failed stop: %v", err)
+	}
+}

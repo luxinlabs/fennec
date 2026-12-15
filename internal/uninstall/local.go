@@ -122,6 +122,13 @@ func DiscoverLocal(home, executable string, entries []string, zdot, xdg string) 
 			plan.Files = append(plan.Files, filepath.Join(share, name))
 		}
 		plan.Data = []string{filepath.Join(home, ".local/share/fennec")}
+		for _, rel := range []string{"Library/LaunchAgents/com.runta.fennec.daemon.plist", "Library/LaunchAgents/com.runta.fennec.cleanup.plist"} {
+			path := filepath.Join(home, rel)
+			if _, err := os.Lstat(path); err == nil {
+				plan.Data = append(plan.Data, path)
+			}
+		}
+		sort.Strings(plan.Data)
 		sort.Strings(plan.Files)
 		return plan, nil
 	}
@@ -315,6 +322,28 @@ func RemoveLocalApps(apps []string) error {
 		} // Only remove an empty installer backup directory.
 	}
 	return nil
+}
+
+// InstalledApplications returns verified Fennec Mac app bundles at standard
+// locations or referenced by the daemon LaunchAgent plist.
+func InstalledApplications(home string) []string {
+	candidates := []string{filepath.Join(home, "Applications/Fennec.app"), "/Applications/Fennec.app", registeredApplication(home)}
+	seen := map[string]bool{}
+	var apps []string
+	for _, app := range candidates {
+		if app == "" {
+			continue
+		}
+		cleaned := filepath.Clean(app)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			if id, err := BundleID(cleaned); err == nil && id == "com.runta.fennec" {
+				apps = append(apps, cleaned)
+			}
+		}
+	}
+	sort.Strings(apps)
+	return apps
 }
 
 // A DMG or second app copy may not be the bundle that owns the running daemon.

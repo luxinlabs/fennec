@@ -137,3 +137,54 @@ func TestTrashWatchIgnoresUpgradeAndCleansUpWhenAppMovedToTrash(t *testing.T) {
 		t.Fatalf("expected exactly 1 launchd bootout trigger, got %d", bootedOut.Load())
 	}
 }
+
+func TestStopIfStartedInTrashCleansUpAndStops(t *testing.T) {
+	home := t.TempDir()
+	arg0 := filepath.Join(home, "Apps/Fennec.app/Contents/MacOS/fen")
+	trashedExe := filepath.Join(home, ".Trash/Fennec.app/Contents/MacOS/fen")
+	booted, stopped := 0, 0
+	if !stopIfStartedInTrash(home, arg0, trashedExe, nil, func() { booted++ }, func() { stopped++ }) || booted != 1 || stopped != 1 {
+		t.Fatalf("expected bootout=1 stop=1 without live app, got bootout=%d stop=%d", booted, stopped)
+	}
+	liveDaemon := createTrashFixtureApp(t, filepath.Join(home, "Applications/Fennec.app"))
+	plistPath := filepath.Join(home, "Library/LaunchAgents", daemonLabel+".plist")
+	os.MkdirAll(filepath.Dir(plistPath), 0700)
+	os.WriteFile(plistPath, daemonPlist(liveDaemon, "/dev/null"), 0600)
+	booted, stopped = 0, 0
+	if !stopIfStartedInTrash(home, arg0, trashedExe, nil, func() { booted++ }, func() { stopped++ }) || booted != 0 || stopped != 1 {
+		t.Fatalf("expected bootout=0 stop=1 with live app, got bootout=%d stop=%d", booted, stopped)
+	}
+	if _, err := os.Stat(plistPath); err != nil {
+		t.Fatalf("live install plist removed: %v", err)
+	}
+}
+
+func TestBundleRemovedOrTrashedStaysFalseDuringInPlaceReplace(t *testing.T) {
+	appsDir := filepath.Join(t.TempDir(), "Applications")
+	appPath := filepath.Join(appsDir, "Fennec.app")
+	backupDaemon := createTrashFixtureApp(t, filepath.Join(appsDir, ".fennec-update-1/Fennec.app"))
+	os.MkdirAll(filepath.Join(appsDir, ".fennec-update-1/incoming.app"), 0755)
+	if bundleRemovedOrTrashed(appPath, func() string { return backupDaemon }) {
+		t.Fatal("in-progress updater swap triggered Trash removal")
+	}
+	os.RemoveAll(filepath.Join(appsDir, ".fennec-update-1/incoming.app"))
+	createTrashFixtureApp(t, appPath)
+	if bundleRemovedOrTrashed(appPath, func() string { return backupDaemon }) {
+		t.Fatal("completed in-place bundle replace triggered Trash removal")
+	}
+}
+
+func TestTrashWatchStopsWithoutCleanupWhenBundleReplacedInPlace(t *testing.T) {
+	home := t.TempDir()
+	appPath := filepath.Join(home, "Apps/Fennec.app")
+	createTrashFixtureApp(t, appPath)
+	trashedExe := filepath.Join(home, ".Trash/Fennec.app/Contents/MacOS/fen")
+	var cleaned, booted, stopped atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	watchInstalledApplication(ctx, 10*time.Millisecond, home, appPath, func() string { return trashedExe },
+		func(string) []string { cleaned.Add(1); return nil }, func() { booted.Add(1) }, func() { stopped.Add(1) })
+	if stopped.Load() != 1 || cleaned.Load() != 0 || booted.Load() != 0 {
+		t.Fatalf("expected stop without cleanup, got stop=%d cleanup=%d bootout=%d", stopped.Load(), cleaned.Load(), booted.Load())
+	}
+}

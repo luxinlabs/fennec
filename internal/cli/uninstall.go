@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -411,14 +412,97 @@ func printUninstallComplete(output io.Writer, purge bool) {
 	}
 }
 
+type standaloneServiceOps struct {
+	disableLogin func(context.Context, string) error
+	stopLaunchd  func(context.Context, string) error
+	stopControl  func(context.Context, string) error
+}
+
+func disableAppLoginItem(ctx context.Context, app string, skipIfDisabled bool) error {
+	binary := filepath.Join(app, "Contents/MacOS/Fennec")
+	type loginState struct {
+		Error   bool `json:"error"`
+		Enabled bool `json:"enabled"`
+	}
+	if skipIfDisabled {
+		if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		var status loginState
+		if out, err := exec.CommandContext(ctx, binary, "--platform-login-item", "status").Output(); err == nil && json.Unmarshal(out, &status) == nil && !status.Error && !status.Enabled {
+			return nil
+		}
+	}
+	output, err := exec.CommandContext(ctx, binary, "--platform-login-item", "off").Output()
+	if err != nil {
+		return fmt.Errorf("unable to turn off launch at login")
+	}
+	var state loginState
+	if json.Unmarshal(output, &state) != nil || state.Error || state.Enabled {
+		return fmt.Errorf("launch at login did not turn off")
+	}
+	return nil
+}
+
+func bootoutUninstallLaunchAgents(ctx context.Context) error {
+	if exec.CommandContext(ctx, "/bin/launchctl", "print", daemonTarget()).Run() == nil {
+		if err := exec.CommandContext(ctx, "/bin/launchctl", "bootout", daemonTarget()).Run(); err != nil {
+			return fmt.Errorf("unable to unregister background service")
+		}
+		if err := waitServiceRemoval(ctx, func() bool { return exec.CommandContext(ctx, "/bin/launchctl", "print", daemonTarget()).Run() == nil }); err != nil {
+			return err
+		}
+	}
+	// The cleanup and rollover agents would otherwise act on the removal itself.
+	_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", cleanupTarget()).Run()
+	_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+rolloverLabel).Run()
+	return nil
+}
+
+func stopMacServicesForStandaloneUninstall(ctx context.Context, home string) error {
+	ipcDir := filepath.Join(home, ".config/fennec/ipc")
+	if info, err := os.Stat(ipcDir); err == nil && info.IsDir() {
+		lock, err := acquireControlStartLock(ctx, ipcDir)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	}
+	if apps := uninstall.InstalledApplications(home); len(apps) > 0 {
+		if err := stopUninstallProcesses(ctx, apps, os.Getpid()); err != nil {
+			return err
+		}
+	}
+	return bootoutUninstallLaunchAgents(ctx)
+}
+
 func executeStandaloneUninstall(ctx context.Context, plan uninstall.Plan, request uninstall.Request) error {
+	ops := standaloneServiceOps{stopControl: stopStandaloneControl}
+	if runtime.GOOS == "darwin" {
+		ops.disableLogin = func(ctx context.Context, home string) error {
+			for _, app := range uninstall.InstalledApplications(home) {
+				if err := disableAppLoginItem(ctx, app, true); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		ops.stopLaunchd = stopMacServicesForStandaloneUninstall
+	}
+	return executeStandaloneUninstallWithOps(ctx, plan, request, ops)
+}
+
+func executeStandaloneUninstallWithOps(ctx context.Context, plan uninstall.Plan, request uninstall.Request, ops standaloneServiceOps) error {
 	home := plan.Local.Home
 	socket := filepath.Join(home, ".config/fennec/ipc/control.sock")
 	credentials := defaultBaseCredentials(home, plan.Local.Binary)
-	stop := func(ctx context.Context) error { return stopStandaloneControl(ctx, socket) }
+	stopControl := ops.stopControl
+	if stopControl == nil {
+		stopControl = stopStandaloneControl
+	}
 	noop := func(context.Context) error { return nil }
 	return uninstall.Execute(ctx, request, plan.Cloud, uninstall.Steps{
-		Quiesce: stop,
+		Quiesce: func(ctx context.Context) error { return stopControl(ctx, socket) },
 		DeleteCloud: func(ctx context.Context, target uninstall.CloudTarget) error {
 			token, err := (&account.ScopedCredentials{Base: credentials, Scope: func() string { return runta.ActiveEnvironment(home).API }}).Read(ctx)
 			if err != nil {
@@ -426,7 +510,21 @@ func executeStandaloneUninstall(ctx context.Context, plan uninstall.Plan, reques
 			}
 			return runta.NewClient(home, token).DeleteOwnedShared(ctx, target.ID, target.Owner, target.Revision)
 		},
-		DisableLogin: noop, StopLocal: stop, RestoreCommands: noop,
+		DisableLogin: func(ctx context.Context) error {
+			if ops.disableLogin != nil {
+				return ops.disableLogin(ctx, home)
+			}
+			return nil
+		},
+		StopLocal: func(ctx context.Context) error {
+			if ops.stopLaunchd != nil {
+				if err := ops.stopLaunchd(ctx, home); err != nil {
+					return err
+				}
+			}
+			return stopControl(ctx, socket)
+		},
+		RestoreCommands: noop,
 		DeleteCredentials: func(ctx context.Context) error {
 			if !plan.Purge {
 				return nil

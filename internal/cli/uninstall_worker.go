@@ -188,19 +188,7 @@ func runUninstallWorker(path string) error {
 			return runta.NewClient(home, token).DeleteOwnedShared(ctx, target.ID, target.Owner, target.Revision)
 		},
 		DisableLogin: func(ctx context.Context) error {
-			binary := filepath.Join(plan.Local.App, "Contents/MacOS/Fennec")
-			output, err := exec.CommandContext(ctx, binary, "--platform-login-item", "off").Output()
-			if err != nil {
-				return fmt.Errorf("unable to turn off launch at login")
-			}
-			var state struct {
-				Error   bool `json:"error"`
-				Enabled bool `json:"enabled"`
-			}
-			if json.Unmarshal(output, &state) != nil || state.Error || state.Enabled {
-				return fmt.Errorf("launch at login did not turn off")
-			}
-			return nil
+			return disableAppLoginItem(ctx, plan.Local.App, false)
 		},
 		StopLocal: func(ctx context.Context) error {
 			lock, err := acquireControlStartLock(ctx, filepath.Join(home, ".config/fennec/ipc"))
@@ -208,18 +196,13 @@ func runUninstallWorker(path string) error {
 				return err
 			}
 			defer lock.Close()
-			if exec.CommandContext(ctx, "/bin/launchctl", "print", daemonTarget()).Run() == nil {
-				if err := exec.CommandContext(ctx, "/bin/launchctl", "bootout", daemonTarget()).Run(); err != nil {
-					return fmt.Errorf("unable to unregister background service")
-				}
-				if err := waitServiceRemoval(ctx, func() bool { return exec.CommandContext(ctx, "/bin/launchctl", "print", daemonTarget()).Run() == nil }); err != nil {
-					return err
-				}
+			if err := bootoutUninstallLaunchAgents(ctx); err != nil {
+				return err
 			}
-			// The cleanup and rollover agents would otherwise act on the removal itself.
-			_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", cleanupTarget()).Run()
-			_ = exec.CommandContext(ctx, "/bin/launchctl", "bootout", "gui/"+strconv.Itoa(os.Getuid())+"/"+rolloverLabel).Run()
-			return stopUninstallProcesses(ctx, plan.Local.Apps, work.ParentPID)
+			if err := stopUninstallProcesses(ctx, plan.Local.Apps, work.ParentPID); err != nil {
+				return err
+			}
+			return stopStandaloneControl(ctx, filepath.Join(home, ".config/fennec/ipc/control.sock"))
 		},
 		RestoreCommands: func(ctx context.Context) error {
 			restoreCodexDesktop(ctx, home)

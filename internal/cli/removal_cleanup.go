@@ -252,9 +252,15 @@ func performRemovalCleanup(ctx context.Context, home, app string, entries []stri
 	launcher.KeepShellFiles(home, nil)
 	plist := filepath.Join(home, "Library/LaunchAgents", daemonLabel+".plist")
 	expectedDaemon := filepath.Join(app, "Contents/MacOS/fen")
+	var escapedDaemon bytes.Buffer
+	_ = xml.EscapeText(&escapedDaemon, []byte(expectedDaemon))
 	daemonRemoved := false
-	if data, err := os.ReadFile(plist); err == nil && bytes.Contains(data, []byte("<string>"+expectedDaemon+"</string>")) {
-		_ = os.Remove(plist)
+	if data, err := os.ReadFile(plist); err == nil {
+		if bytes.Contains(data, []byte("<string>"+escapedDaemon.String()+"</string>")) {
+			_ = os.Remove(plist)
+			daemonRemoved = true
+		}
+	} else if os.IsNotExist(err) && !otherInstalledApplication(home, app) {
 		daemonRemoved = true
 	}
 	// Previous bundles kept by updates, auto-update staging, and interrupted installs.
