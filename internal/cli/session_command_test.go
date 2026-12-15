@@ -442,3 +442,81 @@ func TestSessionCreateSendsTheModelAndShowsWhyItWasRefused(t *testing.T) {
 		t.Fatalf("other 400: %q", got)
 	}
 }
+
+func TestSessionOutputAddsCleanedText(t *testing.T) {
+	const rawRequest = `{"number":1,"status":"working","session":"sess"}`
+	rawScreen := "▄▄▄▄▄▄▄▄▄▄\n╭────────╮\n│        │\n│ Hello  │   \n╰────────╯\n\n\n   \n──────────\n\n  World\t \n▀▀▀▀▀▀▀▀▀▀\n\n"
+	rawResult, err := json.Marshal(map[string]any{
+		"terminal": map[string]any{"state": "live"},
+		"screen":   map[string]any{"text": rawScreen, "complete": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err = runSessionCommand([]string{"output", "--project", "p", "--number", "1", "--json"}, strings.NewReader(""), &output, func(_ context.Context, method string, params map[string]any, into any) error {
+		if method == "board.call" {
+			return json.Unmarshal([]byte(rawRequest), into)
+		}
+		if method != "sessions.read" || params["session_id"] != "sess" {
+			t.Fatalf("unexpected call: %s %v", method, params)
+		}
+		return json.Unmarshal(rawResult, into)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Request json.RawMessage `json:"request"`
+		Result  json.RawMessage `json:"result"`
+		Text    *string         `json:"text"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+		t.Fatalf("invalid JSON: %v (%s)", err, output.String())
+	}
+	if string(got.Request) != rawRequest {
+		t.Fatalf("request changed:\ngot:  %s\nwant: %s", got.Request, rawRequest)
+	}
+	if string(got.Result) != string(rawResult) {
+		t.Fatalf("result changed:\ngot:  %s\nwant: %s", got.Result, rawResult)
+	}
+	wantText := "│ Hello  │\n\n  World"
+	if got.Text == nil {
+		t.Fatalf("missing text key: %s", output.String())
+	}
+	if *got.Text != wantText {
+		t.Fatalf("text=%q want %q", *got.Text, wantText)
+	}
+}
+
+func TestSessionOutputOmitsTextWhenResultUnreadable(t *testing.T) {
+	var output bytes.Buffer
+	err := runSessionCommand([]string{"output", "--project", "p", "--number", "1", "--json"}, strings.NewReader(""), &output, func(_ context.Context, method string, params map[string]any, into any) error {
+		if method == "board.call" {
+			return json.Unmarshal([]byte(`{"number":1,"status":"working","session":"sess"}`), into)
+		}
+		if method != "sessions.read" || params["session_id"] != "sess" {
+			t.Fatalf("unexpected call: %s %v", method, params)
+		}
+		return json.Unmarshal([]byte(`{"terminal":{"state":"live"},"screen":"unreadable"}`), into)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(output.Bytes()) {
+		t.Fatalf("invalid JSON: %s", output.String())
+	}
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(output.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["request"]; !ok {
+		t.Fatalf("missing request: %s", output.String())
+	}
+	if _, ok := got["result"]; !ok {
+		t.Fatalf("missing result: %s", output.String())
+	}
+	if _, hasText := got["text"]; hasText {
+		t.Fatalf("unexpected text key: %s", output.String())
+	}
+}

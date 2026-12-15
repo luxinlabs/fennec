@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fennec/internal/agentinput"
@@ -496,7 +497,13 @@ func runSessionCommand(args []string, input io.Reader, output io.Writer, call se
 		if err := call(ctx, method, map[string]any{"session_id": sessionID}, &result); err != nil {
 			return err
 		}
-		return json.NewEncoder(output).Encode(map[string]any{"request": raw, "result": result})
+		response := map[string]any{"request": raw, "result": result}
+		if action == "output" {
+			if screenText, ok := sessionScreenText(result); ok {
+				response["text"] = cleanSessionScreenText(screenText)
+			}
+		}
+		return json.NewEncoder(output).Encode(response)
 	}
 	return json.NewEncoder(output).Encode(raw)
 }
@@ -581,6 +588,42 @@ func sessionScreenText(result json.RawMessage) (string, bool) {
 		return screen.Text, true
 	}
 	return "", false
+}
+
+// cleanSessionScreenText cleans terminal screen text for reading by dropping
+// lines made only of box/border/block drawing characters, stripping trailing
+// whitespace, and collapsing runs of blank lines to one.
+func cleanSessionScreenText(text string) string {
+	lines := strings.Split(text, "\n")
+	cleaned := make([]string, 0, len(lines))
+	prevBlank := false
+	for _, raw := range lines {
+		line := strings.TrimRightFunc(raw, unicode.IsSpace)
+		if line == "" {
+			if len(cleaned) == 0 || prevBlank {
+				continue
+			}
+			prevBlank = true
+			cleaned = append(cleaned, "")
+			continue
+		}
+		borderOnly := true
+		for _, r := range line {
+			if !unicode.IsSpace(r) && (r < 0x2500 || r > 0x259f) {
+				borderOnly = false
+				break
+			}
+		}
+		if borderOnly {
+			continue
+		}
+		prevBlank = false
+		cleaned = append(cleaned, line)
+	}
+	for len(cleaned) > 0 && cleaned[len(cleaned)-1] == "" {
+		cleaned = cleaned[:len(cleaned)-1]
+	}
+	return strings.Join(cleaned, "\n")
 }
 
 type preparedAttach struct {
