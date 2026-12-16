@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fennec/internal/control"
 	"fennec/internal/installation"
 	"fennec/internal/launcher"
@@ -62,6 +63,7 @@ func TestResolveUninstallExecutableMapsStableDispatcherToRegisteredBundle(t *tes
 }
 
 func TestUninstallCommandStandaloneDefaultAndPurge(t *testing.T) {
+	stubCodexDesktop(t, "", nil)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
 	fen := filepath.Join(home, ".local/bin/fen")
@@ -138,6 +140,7 @@ func TestUninstallCommandStandaloneDefaultAndPurge(t *testing.T) {
 }
 
 func TestStandaloneUninstallStopsMacAppServicesAndRemovesLaunchAgentPlists(t *testing.T) {
+	stubCodexDesktop(t, "", nil)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	writeFile := func(rel, body string, mode os.FileMode) string {
 		p := filepath.Join(home, rel)
@@ -184,6 +187,7 @@ func TestStandaloneUninstallStopsMacAppServicesAndRemovesLaunchAgentPlists(t *te
 }
 
 func TestStandaloneUninstallFailsWhenLaunchAgentStopFails(t *testing.T) {
+	stubCodexDesktop(t, "", nil)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	fen := filepath.Join(home, ".local/bin/fen")
 	daemonPlistPath := filepath.Join(home, "Library/LaunchAgents", daemonLabel+".plist")
@@ -255,6 +259,7 @@ func TestPruneUninstallStagingCleansAllAppParentsAndPreservesInUse(t *testing.T)
 }
 
 func TestStandaloneUninstallRemovesOnlyFennecShellBlocks(t *testing.T) {
+	stubCodexDesktop(t, "", nil)
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
 	t.Setenv("ZDOTDIR", "")
@@ -304,5 +309,165 @@ func TestStandaloneUninstallRemovesOnlyFennecShellBlocks(t *testing.T) {
 	}
 	if data, err := os.ReadFile(fish); err != nil || string(data) != unmanaged {
 		t.Fatalf("unmanaged fish config changed: %q %v", data, err)
+	}
+}
+
+type codexDesktopStub struct {
+	envValue       string
+	launchctlCalls []string
+	restartURLs    []string
+	restartErr     error
+}
+
+func stubCodexDesktop(t *testing.T, envValue string, restartErr error) *codexDesktopStub {
+	t.Helper()
+	prevLaunchctl, prevRestart := codexDesktopLaunchctl, codexDesktopRestart
+	t.Cleanup(func() {
+		codexDesktopLaunchctl, codexDesktopRestart = prevLaunchctl, prevRestart
+	})
+	stub := &codexDesktopStub{envValue: envValue, restartErr: restartErr}
+	codexDesktopLaunchctl = func(_ context.Context, args ...string) ([]byte, error) {
+		stub.launchctlCalls = append(stub.launchctlCalls, strings.Join(args, " "))
+		if len(args) == 2 && args[0] == "getenv" && args[1] == chatgptEnvironment && stub.envValue != "" {
+			return []byte(stub.envValue + "\n"), nil
+		}
+		if len(args) == 2 && args[0] == "unsetenv" && args[1] == chatgptEnvironment {
+			stub.envValue = ""
+		}
+		return nil, nil
+	}
+	codexDesktopRestart = func(_ context.Context, url string) (bool, error) {
+		stub.restartURLs = append(stub.restartURLs, url)
+		if stub.restartErr != nil {
+			return false, stub.restartErr
+		}
+		return true, nil
+	}
+	return stub
+}
+
+func setupStandaloneWrappedEntry(t *testing.T) (home, fen, native, entry string) {
+	t.Helper()
+	var err error
+	home, err = filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeExec := func(rel, body string) string {
+		p := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	fen = writeExec(".local/bin/fen", "#!/bin/sh\n")
+	native = writeExec("bin/native-codex", "#!/bin/sh\necho native\n")
+	entry = filepath.Join(home, "bin/codex")
+	if err := os.Symlink(native, entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := launcher.InstallEntry(entry, fen, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	return home, fen, native, entry
+}
+
+func writeStandaloneZshrcWithBlock(t *testing.T, home string) (path, keep string) {
+	t.Helper()
+	initPath := filepath.Join(home, ".local/share/fennec/shell-init.sh")
+	block := "\n# >>> Fennec CLI integration >>>\n[ ! -r '" + initPath + "' ] || . '" + initPath + "'\n# <<< Fennec CLI integration <<<\n"
+	keep = "export KEEP_ZSHRC=1\n"
+	path = filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(path, []byte(keep+block), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return path, keep
+}
+
+func TestStandaloneUninstallRestoresWrappedEntryAndCodexDesktop(t *testing.T) {
+	home, fen, native, entry := setupStandaloneWrappedEntry(t)
+	stub := stubCodexDesktop(t, "ws://127.0.0.1:47631"+chatgptPathPrefix+"0123456789abcdef", nil)
+
+	local, err := uninstall.DiscoverLocal(home, fen, []string{entry}, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal: %v", err)
+	}
+	ops := standaloneServiceOps{stopControl: func(context.Context, string) error { return nil }}
+	if err := executeStandaloneUninstallWithOps(context.Background(), uninstall.Plan{ID: "standalone-entry", Local: local}, uninstall.Request{ConfirmLocal: true}, ops); err != nil {
+		t.Fatalf("executeStandaloneUninstallWithOps: %v", err)
+	}
+	if link, err := os.Readlink(entry); err != nil || link != native {
+		t.Fatalf("entry not restored: link=%q err=%v, want %q", link, err, native)
+	}
+	if _, err := os.Lstat(entry + ".fennec-original.json"); !os.IsNotExist(err) {
+		t.Fatalf("entry sidecar still present: %v", err)
+	}
+	if len(stub.launchctlCalls) != 2 || stub.launchctlCalls[0] != "getenv "+chatgptEnvironment || stub.launchctlCalls[1] != "unsetenv "+chatgptEnvironment {
+		t.Fatalf("launchctl calls = %v, want getenv then unsetenv of %s", stub.launchctlCalls, chatgptEnvironment)
+	}
+	if len(stub.restartURLs) != 1 || stub.restartURLs[0] != "" {
+		t.Fatalf("restart calls = %v, want single empty-url restart", stub.restartURLs)
+	}
+}
+
+func TestStandaloneUninstallPreservesExternallyUpdatedEntryAndRemovesShellBlocks(t *testing.T) {
+	home, fen, _, entry := setupStandaloneWrappedEntry(t)
+	stubCodexDesktop(t, "", nil)
+
+	replacement := []byte("#!/bin/sh\necho updated-agent\n")
+	if err := os.WriteFile(entry, replacement, 0755); err != nil {
+		t.Fatal(err)
+	}
+	zshrc, keep := writeStandaloneZshrcWithBlock(t, home)
+
+	local, err := uninstall.DiscoverLocal(home, fen, []string{entry}, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal: %v", err)
+	}
+	ops := standaloneServiceOps{stopControl: func(context.Context, string) error { return nil }}
+	if err := executeStandaloneUninstallWithOps(context.Background(), uninstall.Plan{ID: "standalone-updated-entry", Local: local}, uninstall.Request{ConfirmLocal: true}, ops); err != nil {
+		t.Fatalf("executeStandaloneUninstallWithOps: %v", err)
+	}
+	if actual, err := os.ReadFile(entry); err != nil || !bytes.Equal(actual, replacement) {
+		t.Fatalf("externally updated entry changed: %q (err=%v), want %q", actual, err, replacement)
+	}
+	if _, err := os.Lstat(entry + ".fennec-original.json"); !os.IsNotExist(err) {
+		t.Fatalf("entry sidecar still present: %v", err)
+	}
+	if data, err := os.ReadFile(zshrc); err != nil || string(data) != keep {
+		t.Fatalf(".zshrc = %q (err=%v), want %q", data, err, keep)
+	}
+}
+
+func TestStandaloneUninstallIgnoresChatGPTRestartError(t *testing.T) {
+	home, fen, native, entry := setupStandaloneWrappedEntry(t)
+	stub := stubCodexDesktop(t, "ws://127.0.0.1:47631"+chatgptPathPrefix+"0123456789abcdef", errors.New("restart failed"))
+	zshrc, keep := writeStandaloneZshrcWithBlock(t, home)
+
+	local, err := uninstall.DiscoverLocal(home, fen, []string{entry}, "", "")
+	if err != nil {
+		t.Fatalf("DiscoverLocal: %v", err)
+	}
+	ops := standaloneServiceOps{stopControl: func(context.Context, string) error { return nil }}
+	if err := executeStandaloneUninstallWithOps(context.Background(), uninstall.Plan{ID: "standalone-restart-err", Local: local}, uninstall.Request{ConfirmLocal: true}, ops); err != nil {
+		t.Fatalf("executeStandaloneUninstallWithOps: %v", err)
+	}
+	if len(stub.restartURLs) != 1 || stub.restartURLs[0] != "" {
+		t.Fatalf("restart calls = %v, want single empty-url restart", stub.restartURLs)
+	}
+	if link, err := os.Readlink(entry); err != nil || link != native {
+		t.Fatalf("entry not restored: link=%q err=%v, want %q", link, err, native)
+	}
+	if _, err := os.Lstat(entry + ".fennec-original.json"); !os.IsNotExist(err) {
+		t.Fatalf("entry sidecar still present: %v", err)
+	}
+	if data, err := os.ReadFile(zshrc); err != nil || string(data) != keep {
+		t.Fatalf(".zshrc = %q (err=%v), want %q", data, err, keep)
+	}
+	if logData, err := os.ReadFile(filepath.Join(home, "Library/Logs/Fennec/cleanup.log")); err != nil || !strings.Contains(string(logData), "ChatGPT restart: restart failed") {
+		t.Fatalf("cleanup log = %q (err=%v), want restart error logged", logData, err)
 	}
 }

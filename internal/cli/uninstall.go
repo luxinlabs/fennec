@@ -523,7 +523,13 @@ func executeStandaloneUninstallWithOps(ctx context.Context, plan uninstall.Plan,
 			}
 			return stopControl(ctx, socket)
 		},
-		RestoreCommands: func(context.Context) error {
+		RestoreCommands: func(ctx context.Context) error {
+			restoreCodexDesktop(ctx, home)
+			for _, entry := range plan.Local.Entries {
+				if err := launcher.UninstallEntry(entry); err != nil {
+					return err
+				}
+			}
 			for _, file := range plan.Local.ShellFiles {
 				if err := launcher.UninstallShellFile(file); err != nil {
 					return err

@@ -140,22 +140,35 @@ func cleanupAfterRemoval() error {
 	return nil
 }
 
+var (
+	codexDesktopLaunchctl = func(ctx context.Context, args ...string) ([]byte, error) {
+		if runtime.GOOS != "darwin" {
+			return nil, nil
+		}
+		return exec.CommandContext(ctx, "/bin/launchctl", args...).Output()
+	}
+	codexDesktopRestart = func(ctx context.Context, url string) (bool, error) {
+		if runtime.GOOS != "darwin" {
+			return false, nil
+		}
+		return restartChatGPT(ctx, url)
+	}
+)
+
 // restoreCodexDesktop returns Codex Desktop to its local app-server: the
 // bridge variable leaves launchd, and a ChatGPT.app still started with it is
 // quit (gracefully, as Quit does) and reopened without it.
 func restoreCodexDesktop(ctx context.Context, home string) {
-	if runtime.GOOS == "darwin" {
-		out, _ := exec.CommandContext(ctx, "/bin/launchctl", "getenv", chatgptEnvironment).Output()
-		if value := strings.TrimSpace(string(out)); strings.HasPrefix(value, "ws://127.0.0.1:") && strings.Contains(value, chatgptPathPrefix) {
-			if err := exec.CommandContext(ctx, "/bin/launchctl", "unsetenv", chatgptEnvironment).Run(); err != nil {
-				cleanupLog(home, "launchctl unsetenv failed: "+err.Error())
-			}
+	out, _ := codexDesktopLaunchctl(ctx, "getenv", chatgptEnvironment)
+	if value := strings.TrimSpace(string(out)); strings.HasPrefix(value, "ws://127.0.0.1:") && strings.Contains(value, chatgptPathPrefix) {
+		if _, err := codexDesktopLaunchctl(ctx, "unsetenv", chatgptEnvironment); err != nil {
+			cleanupLog(home, "launchctl unsetenv failed: "+err.Error())
 		}
-		if restarted, err := restartChatGPT(ctx, ""); err != nil {
-			cleanupLog(home, "ChatGPT restart: "+err.Error())
-		} else if restarted {
-			cleanupLog(home, "ChatGPT reopened without the bridge")
-		}
+	}
+	if restarted, err := codexDesktopRestart(ctx, ""); err != nil {
+		cleanupLog(home, "ChatGPT restart: "+err.Error())
+	} else if restarted {
+		cleanupLog(home, "ChatGPT reopened without the bridge")
 	}
 	removeChatGPTStateFiles(home)
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -319,5 +320,62 @@ func TestWithdrawTerminalIntegrationRestoresTheTerminal(t *testing.T) {
 	}
 	if terminalIntegrationWanted(home) {
 		t.Fatal("integration still wanted after withdrawal")
+	}
+}
+
+func TestRestoreCodexDesktopUnsetsBridgeEnvironment(t *testing.T) {
+	home := t.TempDir()
+	stateFile := chatgptStatePath(home, "user-a")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte(`{"enabled":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevLaunchctl, prevRestart := codexDesktopLaunchctl, codexDesktopRestart
+	t.Cleanup(func() {
+		codexDesktopLaunchctl, codexDesktopRestart = prevLaunchctl, prevRestart
+	})
+
+	envValue := "ws://127.0.0.1:47631/fennec/0123456789abcdef"
+	var calls []string
+	var restarted []string
+	codexDesktopLaunchctl = func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		if len(args) == 2 && args[0] == "getenv" && args[1] == chatgptEnvironment {
+			return []byte(envValue + "\n"), nil
+		}
+		if len(args) == 2 && args[0] == "unsetenv" && args[1] == chatgptEnvironment {
+			envValue = ""
+		}
+		return nil, nil
+	}
+	codexDesktopRestart = func(_ context.Context, url string) (bool, error) {
+		restarted = append(restarted, url)
+		return true, nil
+	}
+
+	restoreCodexDesktop(context.Background(), home)
+
+	if envValue != "" {
+		t.Fatalf("%s was not unset: %q", chatgptEnvironment, envValue)
+	}
+	if len(calls) != 2 || calls[0] != "getenv "+chatgptEnvironment || calls[1] != "unsetenv "+chatgptEnvironment {
+		t.Fatalf("launchctl calls = %v, want getenv then unsetenv", calls)
+	}
+	if len(restarted) != 1 || restarted[0] != "" {
+		t.Fatalf("restart calls = %v, want single empty-url restart", restarted)
+	}
+	if _, err := os.Lstat(stateFile); !os.IsNotExist(err) {
+		t.Fatalf("chatgpt state file survived restore: %v", err)
+	}
+
+	// Non-Fennec values are left untouched.
+	calls = nil
+	envValue = "ws://example.com:9000/custom"
+	restoreCodexDesktop(context.Background(), home)
+	if envValue != "ws://example.com:9000/custom" || len(calls) != 1 {
+		t.Fatalf("non-Fennec %s was modified: value=%q calls=%v", chatgptEnvironment, envValue, calls)
 	}
 }
