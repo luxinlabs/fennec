@@ -146,9 +146,10 @@ the cloud computer, as cloud ChatGPT does for Mac threads:
   (the newest conversation for the directory, launched as `--resume <id>`). The
   transcript and its `<id>/` folder (subagents, tool results) are written under
   the cloud workspace's project folder.
-- Codex: `resume` and `fork` accept `<id>` or `--last [--all]`. When a Mac
-  rollout is found, the broker keeps the original command and passes its ID.
-  For `fork` this ID identifies the parent. Codex creates the child. The rollout
+- Codex: `resume <id>`, `resume --last [--all]` and `fork <id>`. For an explicit
+  fork, the Mac rollout's session metadata must match the parent ID. Codex
+  creates the child. `fork --last` and the picker use Codex's own cloud history
+  selection, including provider and source filters. The rollout
   keeps its relative path under CODEX_HOME and adopts the cloud provider.
   Ctrl+C and Ctrl+D detach the Fennec stream and can leave Codex running.
   If Codex reports that another app has the conversation open, reconnect with

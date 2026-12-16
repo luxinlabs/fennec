@@ -67,6 +67,7 @@ var cwdField = regexp.MustCompile(`"cwd"\s*:\s*"(?:[^"\\]|\\.)*"`)
 // latest one for the working directory.
 type resumeRequest struct {
 	id      string
+	fork    bool
 	latest  bool
 	all     bool   // codex --all: latest across every directory
 	root    string // explicit native session directory
@@ -127,7 +128,7 @@ func parseClaudeResume(args []string) (resumeRequest, bool) {
 func parseCodexResume(args []string) (resumeRequest, bool) {
 	i := 0
 	for ; i < len(args); i++ {
-		if args[i] == "--" {
+		if args[i] == "--" || args[i] == "--remote" || strings.HasPrefix(args[i], "--remote=") {
 			return resumeRequest{}, false
 		}
 		if codexValueOptions[args[i]] {
@@ -141,7 +142,7 @@ func parseCodexResume(args []string) (resumeRequest, bool) {
 	if i >= len(args) || (args[i] != "resume" && args[i] != "fork") {
 		return resumeRequest{}, false
 	}
-	request := resumeRequest{}
+	request := resumeRequest{fork: args[i] == "fork"}
 	last := -1
 	allIndex := -1
 	for j := i + 1; j < len(args); j++ {
@@ -152,6 +153,9 @@ func parseCodexResume(args []string) (resumeRequest, bool) {
 		case codexValueOptions[arg]:
 			j++
 		case arg == "--last":
+			if request.fork {
+				return resumeRequest{}, false
+			}
 			last = j
 		case arg == "--all":
 			request.all = true
@@ -330,13 +334,22 @@ func collectCodex(codexHome, directory string, request resumeRequest) (*SessionI
 		return nil, err
 	}
 	marker := ""
+	validParent := !request.fork
 	data, err = transformSessionRollout(filepath.Base(file), data, func(plain []byte) []byte {
+		if request.fork {
+			first, _, _ := bytes.Cut(plain, []byte("\n"))
+			meta, ok := parseCodexMeta(first)
+			validParent = ok && meta.ID == id
+		}
 		plain = trimCodexTranscript(plain)
 		marker = sessionMarker("codex", plain)
 		return plain
 	})
 	if err != nil {
 		return nil, err
+	}
+	if !validParent {
+		return nil, fmt.Errorf("Codex fork parent does not match the requested conversation")
 	}
 	relative, err := filepath.Rel(codexHome, file)
 	if err != nil {
@@ -373,6 +386,10 @@ func codexSessionMeta(file string) (codexMeta, bool) {
 	if err != nil && err != io.EOF {
 		return codexMeta{}, false
 	}
+	return parseCodexMeta(line)
+}
+
+func parseCodexMeta(line []byte) (codexMeta, bool) {
 	var record struct {
 		Type    string    `json:"type"`
 		Payload codexMeta `json:"payload"`

@@ -32,7 +32,12 @@ type RemoteExitError struct{ Code int }
 
 type DetachedError struct {
 	SessionID string
+	Agent     string
 	Silent    bool
+}
+
+func (intent LaunchIntent) detached() DetachedError {
+	return DetachedError{SessionID: intent.RequestID, Agent: intent.Agent}
 }
 
 func (DetachedError) Error() string { return "detached" }
@@ -41,7 +46,11 @@ func (err DetachedError) Notice() string {
 	if err.Silent {
 		return ""
 	}
-	return "\n" + terminalDisconnectMessage(err.SessionID)
+	notice := terminalDisconnectMessage(err.SessionID)
+	if err.Agent == "codex" {
+		notice += "\nCodex may still hold the conversation lock. Use /quit in the original session before starting another copy."
+	}
+	return "\n" + notice
 }
 
 func (err RemoteExitError) Error() string {
@@ -426,7 +435,7 @@ func executeStream(plan LaunchPlan, intent LaunchIntent, home string, ready func
 			}
 		case "exit":
 			if detached.Load() {
-				return DetachedError{SessionID: intent.RequestID, Silent: !interactive}
+				return DetachedError{SessionID: intent.RequestID, Agent: intent.Agent, Silent: !interactive}
 			}
 			launchprofile.Record("stream.exit", time.Now(), 0)
 			if !confirmed {
@@ -453,14 +462,14 @@ func executeStream(plan LaunchPlan, intent LaunchIntent, home string, ready func
 	}
 	if owner != nil {
 		if owner.ctx.Err() != nil {
-			return DetachedError{SessionID: intent.RequestID}
+			return intent.detached()
 		}
 		if owner.receipt.SessionID != "" {
 			return StreamLostError{owner.receipt}
 		}
 	}
 	if detached.Load() || (confirmed && ctx.Err() != nil) {
-		return DetachedError{SessionID: intent.RequestID, Silent: !interactive}
+		return DetachedError{SessionID: intent.RequestID, Agent: intent.Agent, Silent: !interactive}
 	}
 	if confirmed && ctx.Err() == nil {
 		return StreamLostError{receipt}

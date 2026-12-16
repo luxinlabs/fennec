@@ -99,7 +99,7 @@ func executeRecoveringStream(plan LaunchPlan, intent LaunchIntent, home string, 
 	err = executeStream(plan, intent, home, ready, prepared, owner)
 	for {
 		if ctx.Err() != nil {
-			return DetachedError{SessionID: intent.RequestID}
+			return intent.detached()
 		}
 		var lost StreamLostError
 		if !errors.As(err, &lost) {
@@ -128,7 +128,7 @@ func executeRecoveringStream(plan LaunchPlan, intent LaunchIntent, home string, 
 			plan, err = recovery.Plan(attempt, receipt)
 			stop()
 			if ctx.Err() != nil {
-				return DetachedError{SessionID: intent.RequestID}
+				return intent.detached()
 			}
 			var permanent ReconnectStopped
 			if errors.As(err, &permanent) {
@@ -140,7 +140,7 @@ func executeRecoveringStream(plan LaunchPlan, intent LaunchIntent, home string, 
 				}
 				err = executeStream(plan, intent, home, ready, prepared, owner)
 				if ctx.Err() != nil {
-					return DetachedError{SessionID: intent.RequestID}
+					return intent.detached()
 				}
 				if !errors.As(err, &lost) {
 					return err
@@ -158,7 +158,7 @@ func executeRecoveringStream(plan LaunchPlan, intent LaunchIntent, home string, 
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return DetachedError{SessionID: intent.RequestID}
+				return intent.detached()
 			case <-wake:
 				timer.Stop()
 			case <-timer.C:

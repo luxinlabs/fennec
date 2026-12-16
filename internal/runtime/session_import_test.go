@@ -47,6 +47,8 @@ func TestParseResume(t *testing.T) {
 		{"codex", []string{"resume", conversationA}, conversationA, true},
 		{"codex", []string{"fork", conversationA}, conversationA, true},
 		{"codex", []string{"fork"}, "", false},
+		{"codex", []string{"fork", "--last", "--all"}, "", false},
+		{"codex", []string{"--remote", "unix:///tmp/server", "fork", conversationA}, "", false},
 		{"codex", []string{"--", "fork", conversationA}, "", false},
 		{"codex", []string{"fork", "named-thread", conversationA}, "", false},
 		{"codex", []string{"-m", "gpt-5", "resume", conversationA}, conversationA, true},
@@ -145,9 +147,14 @@ func TestCodexConversationMovesWithItsProvider(t *testing.T) {
 	writeFixture(t, filepath.Join(mac, name), rollout, time.Now())
 	writeFixture(t, filepath.Join(mac, "sessions/2026/11/13/rollout-2026-11-13T10-00-00-"+conversationB+".jsonl"), `{"type":"session_meta","payload":{"id":"`+conversationB+`","cwd":"/Users/me/other"}}`+"\n", time.Now().Add(time.Hour))
 
-	parent, forkArgs, err := CollectLocalSession(mac, "codex", "/Users/me/repo", launchID, []string{"fork", "--last", "--", "--all"})
+	parent, forkArgs, err := CollectLocalSession(mac, "codex", "/Users/me/repo", launchID, []string{"fork", conversationA, "--", "--all"})
 	if err != nil || parent == nil || parent.Conversation != conversationA || !reflect.DeepEqual(forkArgs, []string{"fork", conversationA, "--", "--all"}) {
 		t.Fatalf("fork: %+v %v %v", parent, forkArgs, err)
+	}
+	other := t.TempDir()
+	writeFixture(t, filepath.Join(other, name), strings.Replace(rollout, conversationA, conversationB, 1), time.Now())
+	if wrong, _, err := CollectLocalSession(other, "codex", "/Users/me/repo", launchID, []string{"fork", conversationA}); err == nil || wrong != nil {
+		t.Fatal("accepted a fork parent with a mismatched session_meta ID")
 	}
 	bundle, args, err := CollectLocalSession(mac, "codex", "/Users/me/repo", launchID, []string{"resume", "--last"})
 	if err != nil || bundle == nil || bundle.Conversation != conversationA || !reflect.DeepEqual(args, []string{"resume", conversationA}) || bundle.Files[0].Path != name {

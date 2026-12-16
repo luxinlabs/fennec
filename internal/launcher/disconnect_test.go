@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestCodexDetachNotice(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	intent := LaunchIntent{Agent: "codex", RequestID: "cone-leaf"}
+	detached := intent.detached()
+	if notice := detached.Notice(); !strings.Contains(notice, "fen attach cone-leaf") || !strings.Contains(notice, "conversation lock") {
+		t.Fatal(notice)
+	}
+	detached.Silent = true
+	if detached.Notice() != "" {
+		t.Fatal("silent detach printed a notice")
+	}
+	intent.Agent = "claude"
+	if strings.Contains(intent.detached().Notice(), "Codex") {
+		t.Fatal("unrelated agent received Codex instructions")
+	}
+}
+
 func TestSSHDisconnectMessage(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var out strings.Builder
