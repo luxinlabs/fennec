@@ -9,7 +9,11 @@ func TestCodexDetachNotice(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	intent := LaunchIntent{Agent: "codex", RequestID: "cone-leaf"}
 	detached := intent.detached()
-	if notice := detached.Notice(); !strings.Contains(notice, "fen attach cone-leaf") || !strings.Contains(notice, "conversation lock") {
+	notice := detached.Notice()
+	if !strings.Contains(notice, "fen attach cone-leaf") || !strings.Contains(notice, "conversation lock") {
+		t.Fatal(notice)
+	}
+	if !strings.Contains(notice, "/resume") || strings.Contains(notice, "/quit") {
 		t.Fatal(notice)
 	}
 	detached.Silent = true

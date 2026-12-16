@@ -48,7 +48,7 @@ func (err DetachedError) Notice() string {
 	}
 	notice := terminalDisconnectMessage(err.SessionID)
 	if err.Agent == "codex" {
-		notice += "\nCodex may still hold the conversation lock. Use /quit in the original session before starting another copy."
+		notice += "\nCodex may still hold the conversation lock. After /fork, reattach and use /resume inside Codex to return to the original chat."
 	}
 	return "\n" + notice
 }

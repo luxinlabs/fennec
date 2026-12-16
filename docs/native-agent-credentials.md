@@ -153,8 +153,13 @@ the cloud computer, as cloud ChatGPT does for Mac threads:
   keeps its relative path under CODEX_HOME and adopts the cloud provider.
   Ctrl+C and Ctrl+D detach the Fennec stream and can leave Codex running.
   If Codex reports that another app has the conversation open, reconnect with
-  `fen attach <fennec-session-id>` to continue there. To move it, wait for work
-  to finish, exit Codex with `/quit` in the confirmed owner, then press `r` in
+  `fen attach <fennec-session-id>` to continue there. After `/fork`, the same
+  terminal shows the child and Codex can still hold both writer locks. In that
+  terminal, open `/status` and find **Forked from** on the **Session** tab.
+  Close the panel and enter `/resume <parent-uuid>` inside Codex to switch
+  back without quitting. A separate `codex resume` can hit the parent's lock.
+  To move ownership to another process, wait for all work in the original
+  process to finish, exit that Codex with `/quit`, then press `r` in
   the waiting CLI. Never remove a writer lock or a rollout to force a handoff.
 - Pi: `--session <id-or-path>`, `--session-id <id>`, and `--continue`/`-c`.
   Explicit session directories and paths are resolved locally, then replaced
