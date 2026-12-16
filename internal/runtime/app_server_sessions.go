@@ -583,7 +583,7 @@ func (r *LocalRuntime) resolveCodexAppServer(ctx context.Context, address, sessi
 		}, &resp)
 		client.Close()
 		cancel()
-		if err == nil && resp.Thread.ID != "" {
+		if err == nil && resp.Thread.ID == uuid {
 			return ep, resp.Thread, uuid, nil
 		}
 		return codexAppServerEndpoint{}, codexAppServerThread{}, "", SessionReferenceError{
@@ -882,9 +882,16 @@ func (r *LocalRuntime) sendCodexAppServerSession(ctx context.Context, address, i
 		return nil, fmt.Errorf("input outcome unknown; inspect before retrying")
 	}
 	defer client.Close()
-	var resumeResp json.RawMessage
+	var resumeResp struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
 	resumeMethod, resumeParams := agentcmd.SessionRequest("codex", uuid, nil)
-	_ = client.call(sendCtx, resumeMethod, resumeParams, &resumeResp)
+	if err := client.call(sendCtx, resumeMethod, resumeParams, &resumeResp); err != nil || resumeResp.Thread.ID != uuid {
+		invalidateCodexAppServerCache(r.Home)
+		return nil, fmt.Errorf("Codex could not resume this conversation. Check the original session and retry. No input was sent.")
+	}
 	var turnResp json.RawMessage
 	if err := client.call(sendCtx, "turn/start", map[string]any{
 		"threadId": uuid,

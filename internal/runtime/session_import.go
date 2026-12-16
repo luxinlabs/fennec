@@ -124,7 +124,6 @@ func parseClaudeResume(args []string) (resumeRequest, bool) {
 	return resumeRequest{}, false
 }
 
-// Codex: "resume <id>" and "resume --last [--all]" after any global options.
 func parseCodexResume(args []string) (resumeRequest, bool) {
 	i := 0
 	for ; i < len(args); i++ {
@@ -139,11 +138,12 @@ func parseCodexResume(args []string) (resumeRequest, bool) {
 			break
 		}
 	}
-	if i >= len(args) || args[i] != "resume" {
+	if i >= len(args) || (args[i] != "resume" && args[i] != "fork") {
 		return resumeRequest{}, false
 	}
 	request := resumeRequest{}
 	last := -1
+	allIndex := -1
 	for j := i + 1; j < len(args); j++ {
 		arg := args[j]
 		switch {
@@ -155,27 +155,25 @@ func parseCodexResume(args []string) (resumeRequest, bool) {
 			last = j
 		case arg == "--all":
 			request.all = true
-		case conversationPattern.MatchString(arg) && request.id == "":
+			allIndex = j
+		case !strings.HasPrefix(arg, "-") && last >= 0:
+			j = len(args)
+		case conversationPattern.MatchString(arg):
 			request.id = arg
+			return request, true
+		case !strings.HasPrefix(arg, "-"):
+			return resumeRequest{}, false
 		}
-	}
-	if request.id != "" {
-		return request, true
 	}
 	if last < 0 {
 		return resumeRequest{}, false
 	}
 	request.latest = true
 	request.rewrite = func(id string) []string {
-		out := []string{}
-		for j, arg := range args {
-			switch {
-			case j == last:
-				out = append(out, id)
-			case j > i && arg == "--all":
-			default:
-				out = append(out, arg)
-			}
+		out := append([]string(nil), args...)
+		out[last] = id
+		if allIndex >= 0 {
+			out = append(out[:allIndex], out[allIndex+1:]...)
 		}
 		return out
 	}

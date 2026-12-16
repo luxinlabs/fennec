@@ -14,7 +14,9 @@ func TestAgyAttachedSessionHasOneSidebarEntry(t *testing.T) {
 		{"unrelated session", "agy", "another-session", "live", "antigravity", false},
 		{"finished cloud", "agy", "blank-sweetcorn", "finished", "antigravity", false},
 		{"stale label on shell", "agy", "blank-sweetcorn", "live", "", false},
-		{"codex unchanged", "codex", "blank-sweetcorn", "live", "codex", false},
+		{"attached codex", "codex", "blank-sweetcorn", "live", "codex", true},
+		{"separate codex fork", "codex", "another-session", "live", "codex", false},
+		{"different agent", "agy", "blank-sweetcorn", "live", "codex", false},
 		{"claude unchanged", "claude", "blank-sweetcorn", "live", "claude-code", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

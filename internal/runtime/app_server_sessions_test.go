@@ -98,7 +98,15 @@ func startFakeCodexAppServer(t *testing.T, socketPath string, initial []codexApp
 				archived[p.ThreadID] = true
 				result = map[string]any{}
 			case "thread/resume":
-				result = map[string]any{}
+				var params struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(req.Params, &params)
+				if params.ThreadID != threads[0].ID {
+					rpcErr = map[string]any{"code": -32000, "message": "conversation locked"}
+				} else {
+					result = map[string]any{"thread": threads[0]}
+				}
 			case "turn/start":
 				result = map[string]any{"turn": map[string]any{"id": "turn-1"}}
 			default:
@@ -160,7 +168,7 @@ func TestCodexAppServerListReadSendStop(t *testing.T) {
 	ephemeral := codexAppServerThread{ID: ephemeralID, Name: "temp", Ephemeral: true, Source: "vscode"}
 	cliDup := codexAppServerThread{ID: cliDupID, Name: "dup", Cwd: "/root/.fen/existing", Source: "cli"}
 
-	_, stopServer := startFakeCodexAppServer(t, sock, []codexAppServerThread{th, ephemeral, cliDup})
+	methods, stopServer := startFakeCodexAppServer(t, sock, []codexAppServerThread{th, ephemeral, cliDup})
 	defer stopServer()
 
 	rt := &LocalRuntime{
@@ -213,6 +221,13 @@ func TestCodexAppServerListReadSendStop(t *testing.T) {
 		t.Fatalf("invalid read json")
 	}
 
+	lockedID, _ := codexThreadSessionID(cliDupID)
+	if _, err := rt.Send(context.Background(), codexAppServerAddress(sock, lockedID), lockedID, "continue"); err == nil {
+		t.Fatal("sent input despite a rejected resume")
+	}
+	if calls := methods(); !slices.Contains(calls, "thread/resume") || slices.Contains(calls, "turn/start") {
+		t.Fatalf("unexpected calls on locked conversation: %v", calls)
+	}
 	if _, err := rt.Send(context.Background(), appRow.Address, wantID, "continue"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}

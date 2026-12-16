@@ -45,6 +45,10 @@ func TestParseResume(t *testing.T) {
 		{"claude", []string{"--", "--resume", conversationA}, "", false},
 		{"claude", []string{"-p", "hello"}, "", false},
 		{"codex", []string{"resume", conversationA}, conversationA, true},
+		{"codex", []string{"fork", conversationA}, conversationA, true},
+		{"codex", []string{"fork"}, "", false},
+		{"codex", []string{"--", "fork", conversationA}, "", false},
+		{"codex", []string{"fork", "named-thread", conversationA}, "", false},
 		{"codex", []string{"-m", "gpt-5", "resume", conversationA}, conversationA, true},
 		{"codex", []string{"resume"}, "", false},
 		{"codex", []string{"exec", "resume", conversationA}, "", false},
@@ -141,6 +145,10 @@ func TestCodexConversationMovesWithItsProvider(t *testing.T) {
 	writeFixture(t, filepath.Join(mac, name), rollout, time.Now())
 	writeFixture(t, filepath.Join(mac, "sessions/2026/11/13/rollout-2026-11-13T10-00-00-"+conversationB+".jsonl"), `{"type":"session_meta","payload":{"id":"`+conversationB+`","cwd":"/Users/me/other"}}`+"\n", time.Now().Add(time.Hour))
 
+	parent, forkArgs, err := CollectLocalSession(mac, "codex", "/Users/me/repo", launchID, []string{"fork", "--last", "--", "--all"})
+	if err != nil || parent == nil || parent.Conversation != conversationA || !reflect.DeepEqual(forkArgs, []string{"fork", conversationA, "--", "--all"}) {
+		t.Fatalf("fork: %+v %v %v", parent, forkArgs, err)
+	}
 	bundle, args, err := CollectLocalSession(mac, "codex", "/Users/me/repo", launchID, []string{"resume", "--last"})
 	if err != nil || bundle == nil || bundle.Conversation != conversationA || !reflect.DeepEqual(args, []string{"resume", conversationA}) || bundle.Files[0].Path != name {
 		t.Fatalf("collect: %+v %v %v", bundle, args, err)

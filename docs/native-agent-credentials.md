@@ -146,9 +146,15 @@ the cloud computer, as cloud ChatGPT does for Mac threads:
   (the newest conversation for the directory, launched as `--resume <id>`). The
   transcript and its `<id>/` folder (subagents, tool results) are written under
   the cloud workspace's project folder.
-- Codex: `resume <id>` and `resume --last [--all]` (launched with the ID found on
-  the Mac). The rollout keeps its relative path under CODEX_HOME and adopts the
-  cloud Codex's configured provider.
+- Codex: `resume` and `fork` accept `<id>` or `--last [--all]`. When a Mac
+  rollout is found, the broker keeps the original command and passes its ID.
+  For `fork` this ID identifies the parent. Codex creates the child. The rollout
+  keeps its relative path under CODEX_HOME and adopts the cloud provider.
+  Ctrl+C and Ctrl+D detach the Fennec stream and can leave Codex running.
+  If Codex reports that another app has the conversation open, reconnect with
+  `fen attach <fennec-session-id>` to continue there. To move it, wait for work
+  to finish, exit Codex with `/quit` in the confirmed owner, then press `r` in
+  the waiting CLI. Never remove a writer lock or a rollout to force a handoff.
 - Pi: `--session <id-or-path>`, `--session-id <id>`, and `--continue`/`-c`.
   Explicit session directories and paths are resolved locally, then replaced
   with the selected ID in the cloud workspace's native session directory.

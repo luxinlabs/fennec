@@ -191,13 +191,14 @@ func Update(in Input) Output {
 		}
 		p := Resolve(t.Status.App, argv)
 		out.Terminals[addr] = Presentation{Program: p, State: state, Group: g, GroupState: state}
-		// A local agy terminal can be the transport for this exact cloud
-		// session. Keep its tab and attention state, but show only the cloud
-		// entry, whose title comes from the native conversation index. Never
-		// infer identity from a directory or title, or trust a stale shell label.
-		if t.Source != "cloud" && p.Key == "antigravity" {
+		if t.Source != "cloud" && (p.Key == "antigravity" || p.Key == "codex") {
 			if id := t.Labels["fennec.attached"]; id != "" {
-				if target, ok := records[sessions["cloud\x00"+id]]; ok && (target.Labels["fennec.agent"] == "agy" || target.Status.App == "antigravity" || target.Status.App == "agy") {
+				target, ok := records[sessions["cloud\x00"+id]]
+				agent := target.Labels["fennec.agent"]
+				if agent == "" {
+					agent = target.Status.App
+				}
+				if ok && (p.Key == "antigravity" && (agent == "agy" || agent == "antigravity") || p.Key == "codex" && agent == "codex") {
 					presentation := out.Terminals[addr]
 					presentation.SessionDuplicateOf = target.Address
 					out.Terminals[addr] = presentation
